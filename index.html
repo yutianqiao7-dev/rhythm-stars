@@ -11,20 +11,24 @@
 <script src="art/anchors.js"></script>
 <script>
 'use strict';
-// ================= 基本セットアップ =================
+// =====================================================================
+//  リズムスターズ
+//  ゲームの流れ: タイトル → ゲームをえらぶ → 説明 → 練習 → 本番(判定は画面に出さない) → 結果(コメントと評価)
+//  本番でまずまず以上をとると、つぎのゲームが あそべるようになる
+// =====================================================================
 const W=540,H=960;
 const cv=document.getElementById('cv'),g=cv.getContext('2d');
 cv.width=W;cv.height=H;
 function fit(){const s=Math.min(innerWidth/W,innerHeight/H);cv.style.width=(W*s)+'px';cv.style.height=(H*s)+'px';}
 addEventListener('resize',fit);fit();
-
 const FONT='"Hiragino Maru Gothic ProN","Yu Gothic UI","Meiryo",sans-serif';
 const INK='#2b2d42';
+const PAL={ink:INK,cream:'#fff4dc',red:'#e8553d',teal:'#2fb5a8',mustard:'#e8b13a',pink:'#f08bb0',sky:'#5aa9e6',gray:'#8d8fa3'};
 
-// ================= オーディオ =================
-// 音の通り道: 伴奏(musicBus) / 効果音・声(sfxBus) → 響き(リバーブ)を少し足す → 音量ならし(コンプレッサー) → スピーカー
+// ================= オーディオの土台 =================
+// 音の通り道: 伴奏(musicBus) / 効果音・声(sfxBus) → 響きを少し足す → 音量ならし → スピーカー
 let ac=null,master,noiseBuf,musicBus,sfxBus,route;
-function makeImpulse(sec,decay){ // リバーブ用の残響(ノイズを減衰させて作る)
+function makeImpulse(sec,decay){
   const n=Math.floor(ac.sampleRate*sec),b=ac.createBuffer(2,n,ac.sampleRate);
   for(let c=0;c<2;c++){const d=b.getChannelData(c);for(let i=0;i<n;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/n,decay);}
   return b;
@@ -39,16 +43,13 @@ function initAudio(){
   const rev=ac.createConvolver();rev.buffer=makeImpulse(1.4,3.2);rev.connect(master);
   const bus=(dry,wet)=>{const b=ac.createGain();b.gain.value=dry;b.connect(master);
     const s=ac.createGain();s.gain.value=wet;b.connect(s);s.connect(rev);return b;};
-  musicBus=bus(0.8,0.16);sfxBus=bus(1,0.1);route=sfxBus;
+  musicBus=bus(0.75,0.18);sfxBus=bus(1,0.1);route=sfxBus;
   noiseBuf=ac.createBuffer(1,ac.sampleRate,ac.sampleRate);
   const d=noiseBuf.getChannelData(0);
   for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
   loadSounds();
 }
-
-// ================= 音素材(sounds フォルダ) =================
-// sounds フォルダに「名前.wav」(.mp3 / .ogg も可)を置いて pack-sounds.bat を実行すると、
-// sounds/sounds.js にまとめられ、その名前の音が電子音の代わりに鳴る。名前の一覧は sounds/README.md。
+// ---------- 音素材(sounds フォルダ。名前の一覧は sounds/README.md) ----------
 const bank={};
 let soundCfg={bgm_offset:0,vol:{}};
 function loadSounds(){
@@ -61,7 +62,6 @@ function loadSounds(){
   }
 }
 const has=name=>!!bank[name];
-// 素材があれば鳴らして true を返す。なければ false(呼び出し側が電子音で代用する)
 function playBuf(name,t,vol,rate,dest){
   const b=bank[name];if(!b)return false;
   const s=ac.createBufferSource();s.buffer=b;s.playbackRate.value=rate||1;
@@ -71,7 +71,7 @@ function playBuf(name,t,vol,rate,dest){
   s.connect(gn);gn.connect(dest||route);s.start(Math.max(t,ac.currentTime));
   return true;
 }
-// 名前(複数なら先に見つかったもの)の素材を鳴らし、なければ電子音 synth を鳴らす関数を作る
+// 素材があればそれを、なければ電子音 synth を鳴らす関数
 const S=(names,synth)=>(t,...a)=>{for(const n of [].concat(names))if(playBuf(n,t))return;synth(t,...a);};
 
 // ---------- 電子音の部品 ----------
@@ -79,134 +79,231 @@ function env(t,dur,vol){const gn=ac.createGain();gn.gain.setValueAtTime(vol,t);g
 function tone(t,freq,dur,type,vol){const o=ac.createOscillator();o.type=type;o.frequency.setValueAtTime(freq,t);o.connect(env(t,dur,vol));o.start(t);o.stop(t+dur+0.03);}
 function sweep(t,f0,f1,dur,type,vol){const o=ac.createOscillator();o.type=type;o.frequency.setValueAtTime(f0,t);o.frequency.exponentialRampToValueAtTime(f1,t+dur*0.8);o.connect(env(t,dur,vol));o.start(t);o.stop(t+dur+0.05);}
 function noise(t,dur,vol,ft,ff){const s=ac.createBufferSource();s.buffer=noiseBuf;const f=ac.createBiquadFilter();f.type=ft;f.frequency.value=ff;s.connect(f);f.connect(env(t,dur,vol));s.start(t);s.stop(t+dur+0.03);}
-// フィルターが閉じていく音(はじいた感じ)。det は音程を少しずらしてふくらみを出す
 function pluck(t,freq,dur,type,vol,cut0,cut1,det){
   const o=ac.createOscillator();o.type=type;o.frequency.setValueAtTime(freq,t);if(det)o.detune.value=det;
   const f=ac.createBiquadFilter();f.type='lowpass';f.Q.value=3;
   f.frequency.setValueAtTime(cut0,t);f.frequency.exponentialRampToValueAtTime(cut1,t+dur);
   o.connect(f);f.connect(env(t,dur,vol));o.start(t);o.stop(t+dur+0.03);
 }
-// やわらかく立ち上がって伸びる和音用の音
 function padN(t,freq,dur,vol){
   const o=ac.createOscillator();o.type='sawtooth';o.frequency.value=freq;o.detune.value=(Math.random()-0.5)*16;
-  const f=ac.createBiquadFilter();f.type='lowpass';f.frequency.value=1200;
+  const f=ac.createBiquadFilter();f.type='lowpass';f.frequency.value=1100;
   const gn=ac.createGain();
   gn.gain.setValueAtTime(0.0001,t);gn.gain.exponentialRampToValueAtTime(vol,t+0.15);
-  gn.gain.setValueAtTime(vol,t+dur-0.2);gn.gain.exponentialRampToValueAtTime(0.0005,t+dur);
+  gn.gain.setValueAtTime(vol,t+Math.max(0.2,dur-0.2));gn.gain.exponentialRampToValueAtTime(0.0005,t+dur);
   o.connect(f);f.connect(gn);gn.connect(route);o.start(t);o.stop(t+dur+0.05);
 }
-function bell(t,freq,dur,vol){ // 鉄琴っぽい音(倍音をずらして重ねる)
-  tone(t,freq,dur,'sine',vol);tone(t,freq*2.76,dur*0.45,'sine',vol*0.35);tone(t,freq*5.4,dur*0.2,'sine',vol*0.15);
+function bell(t,freq,dur,vol){tone(t,freq,dur,'sine',vol);tone(t,freq*2.76,dur*0.45,'sine',vol*0.35);tone(t,freq*5.4,dur*0.2,'sine',vol*0.15);}
+// 立ち上がりがやわらかく、少しビブラートのかかった音(笛・歌声)
+function softTone(t,f,d,type,v,dest){
+  const o=ac.createOscillator();o.type=type;o.frequency.value=f;
+  const lfo=ac.createOscillator();lfo.frequency.value=5.5;const lg=ac.createGain();lg.gain.value=f*0.007;lfo.connect(lg);lg.connect(o.frequency);
+  const gn=ac.createGain();
+  gn.gain.setValueAtTime(0.0001,t);gn.gain.exponentialRampToValueAtTime(v,t+0.03);
+  gn.gain.setValueAtTime(v,t+Math.max(0.04,d-0.04));gn.gain.exponentialRampToValueAtTime(0.0008,t+d+0.07);
+  o.connect(gn);gn.connect(dest||route);o.start(t);lfo.start(t);o.stop(t+d+0.1);lfo.stop(t+d+0.1);
 }
 
 // ---------- 伴奏の楽器 ----------
-const kick =S('drum_kick', t=>{sweep(t,160,42,0.22,'sine',0.95);noise(t,0.012,0.25,'highpass',2500);});
-const snare=S('drum_snare',t=>{noise(t,0.16,0.3,'bandpass',1900);noise(t,0.07,0.12,'highpass',6000);tone(t,185,0.09,'triangle',0.25);});
-const hat  =S('drum_hat',  (t,accent)=>noise(t,accent?0.05:0.03,accent?0.14:0.08,'highpass',8000));
-const tick =(t,f)=>tone(t,f,0.06,'square',0.22);
-const bassN=(t,f)=>{pluck(t,f,0.22,'sawtooth',0.24,1500,160);tone(t,f,0.2,'sine',0.2);};
-const leadN=(t,f)=>{pluck(t,f,0.17,'square',0.06,4200,800,-7);pluck(t,f,0.17,'square',0.045,4200,800,8);};
+const kick =S('drum_kick', t=>{sweep(t,160,42,0.22,'sine',0.9);noise(t,0.012,0.22,'highpass',2500);});
+const snare=S('drum_snare',t=>{noise(t,0.16,0.28,'bandpass',1900);noise(t,0.07,0.1,'highpass',6000);tone(t,185,0.09,'triangle',0.22);});
+const hat  =S('drum_hat',  (t,soft)=>noise(t,0.03,soft?0.05:0.08,'highpass',8000));
+const DRUM={
+  k:t=>kick(t), s:t=>snare(t), h:(t,soft)=>hat(t,soft),
+  c:t=>{noise(t,0.07,0.26,'bandpass',1400);noise(t+0.012,0.06,0.18,'bandpass',1200);},            // 手拍子
+  t:t=>{sweep(t,130,62,0.32,'sine',0.75);noise(t,0.04,0.16,'lowpass',700);},                        // 和太鼓
+  r:t=>{tone(t,1250,0.05,'square',0.06);tone(t,1870,0.03,'square',0.04);},                           // 拍子木・鐘
+};
+const crash=t=>noise(t,1.3,0.11,'highpass',5200);
+const INST={ // メロディーの楽器 (t, 周波数, 長さ, 音量)
+  square:(t,f,d,v)=>{pluck(t,f,d+0.05,'square',0.045*v,4200,900,-6);pluck(t,f,d+0.05,'square',0.035*v,4200,900,6);},
+  clav:  (t,f,d,v)=>pluck(t,f,Math.min(d,0.22),'square',0.075*v,5200,1300),
+  tri:   (t,f,d,v)=>softTone(t,f,d,'triangle',0.13*v),
+  bell:  (t,f,d,v)=>bell(t,f,Math.max(0.35,d),0.085*v),
+  saw:   (t,f,d,v)=>{pluck(t,f,d+0.05,'sawtooth',0.04*v,3200,600,-8);pluck(t,f,d+0.05,'sawtooth',0.032*v,3200,600,8);},
+  koto:  (t,f,d,v)=>{pluck(t,f,Math.max(0.6,d),'triangle',0.17*v,5200,450);tone(t,f*2,0.12,'sine',0.035*v);},
+};
+const bassN=(t,f,d)=>{pluck(t,f,d,'sawtooth',0.2,1400,150);tone(t,f,d*0.9,'sine',0.18);};
 
-// ---------- 手本・合図の音 ----------
-const throwSnd   =S('cue_throw',    t=>sweep(t,420,880,0.16,'sine',0.3));
+// ---------- 合図の音(手本役がならす) ----------
+const throwSnd    =S('cue_throw',    t=>sweep(t,420,880,0.16,'sine',0.3));
 const bombThrowSnd=S('cue_bombthrow',t=>sweep(t,300,130,0.3,'sawtooth',0.22));
-const leaderClap =S('cue_clap',     t=>{noise(t,0.09,0.5,'bandpass',1500);tone(t,740,0.06,'square',0.16);});
-const starFallSnd=S('cue_starfall', t=>sweep(t,1400,500,0.35,'triangle',0.18));
-const goSnd      =S('cue_go',       t=>{sweep(t,500,1000,0.16,'square',0.25);sweep(t+0.18,500,1000,0.16,'square',0.25);});
-const restSnd    =S(['voice_rest','cue_rest'],t=>sweep(t,900,450,0.3,'triangle',0.2));
-const countTick  =(t,f)=>tone(t,f,0.1,'square',0.25);
-const rtickSnd   =(t,f)=>tone(t,f,0.12,'square',0.25);
-const kneadSnd   =S('cue_knead',    t=>{noise(t,0.1,0.35,'lowpass',500);tone(t,140,0.09,'sine',0.4);});
-const haiSnd     =S(['voice_hai','cue_hai'],t=>{sweep(t,450,700,0.08,'square',0.25);sweep(t+0.09,700,1050,0.14,'square',0.28);});
-const buzzSnd    =S('buzz',         t=>{tone(t,196,0.12,'square',0.3);tone(t+0.16,147,0.28,'square',0.3);});
-const sectionSnd =S('cue_section',  t=>{tone(t,1046.5,0.1,'square',0.2);tone(t+0.1,1318.5,0.15,'square',0.2);});
-const menuSnd    =(t,f)=>{if(!playBuf('menu',t,1,f/900))tick(t,f);};
-// 数える声(「いち」「に」…)。声の素材がなければ電子音
-const countVoice =(t,label,f,synth)=>{if(!playBuf('voice_'+label,t))synth(t,f);};
-function singDemo(t,dur){
-  [[523.25,'triangle',0.15],[659.25,'square',0.05]].forEach(a=>{
-    const o=ac.createOscillator();o.type=a[1];o.frequency.setValueAtTime(a[0],t);
-    const gn=ac.createGain();
-    gn.gain.setValueAtTime(0.0001,t);gn.gain.exponentialRampToValueAtTime(a[2],t+0.03);
-    gn.gain.setValueAtTime(a[2],t+Math.max(0.04,dur-0.06));gn.gain.exponentialRampToValueAtTime(0.001,t+dur);
-    o.connect(gn);gn.connect(route);o.start(t);o.stop(t+dur+0.05);
-  });
-}
-let voice=null;
-function startVoice(){
+const leaderClap  =S('cue_clap',     t=>{noise(t,0.09,0.5,'bandpass',1500);tone(t,740,0.06,'square',0.16);});
+const twinkleSnd  =S('cue_starfall', t=>{bell(t,1760,0.35,0.12);bell(t+0.07,2349,0.3,0.08);});
+const kneadSnd    =S('cue_knead',    t=>{noise(t,0.1,0.35,'lowpass',500);tone(t,140,0.09,'sine',0.4);});
+const buzzSnd     =S('buzz',         t=>{tone(t,196,0.12,'square',0.3);tone(t+0.16,147,0.28,'square',0.3);});
+const sectionSnd  =S('cue_section',  t=>{tone(t,1046.5,0.1,'square',0.2);tone(t+0.1,1318.5,0.15,'square',0.2);});
+const menuSnd     =(t,f)=>{if(!playBuf('menu',t,1,f/900))tone(t,f,0.06,'square',0.2);};
+const countVoice  =(t,label,f)=>{if(!playBuf('voice_'+label,t))tone(t,f,label==='と'?0.06:0.11,'square',label==='と'?0.16:0.25);};
+function singDemo(t,dur,f){softTone(t,f,dur,'triangle',0.16);softTone(t,f*2,dur,'sine',0.03);}
+const CUE_SND={
+  throw:     t=>throwSnd(t),
+  throwfast: t=>{sweep(t,700,1500,0.1,'sine',0.3);tone(t,1500,0.05,'square',0.08);},
+  throwslow: t=>sweep(t,260,620,0.38,'triangle',0.32),
+  bombthrow: t=>bombThrowSnd(t),
+  bombfast:  t=>sweep(t,520,150,0.16,'sawtooth',0.24),
+  clap:      t=>leaderClap(t),
+  sing:      (t,d)=>singDemo(t,d.len*BEAT,d.f),
+  twinkle:   t=>twinkleSnd(t),
+  shoot:     t=>{sweep(t,2600,700,0.28,'sine',0.14);noise(t,0.25,0.06,'highpass',4000);},
+  croak:     (t,d)=>{sweep(t,d.hi?260:190,d.hi?190:130,0.11,'square',0.2);tone(t,d.hi?95:70,0.1,'sine',0.25);},
+  count:     (t,d)=>countVoice(t,d.label,d.f),
+  ready:     t=>{tone(t,988,0.09,'square',0.16);tone(t+0.11,988,0.09,'square',0.16);},
+  rtick:     (t,d)=>countVoice(t,d.label,d.f),
+  knead:     t=>kneadSnd(t),
+  section:   t=>sectionSnd(t),
+};
+function playCue(kind,t,d){const f=CUE_SND[kind];if(f)f(t,d||{});}
+
+// ---------- プレイヤーの音 ----------
+let voice=null; // ものまねコーラスで押している間の声
+function startVoice(f){
   if(!ac||voice)return;
   const t=ac.currentTime;
-  const o=ac.createOscillator();o.type='triangle';o.frequency.setValueAtTime(783.99,t);
+  const o=ac.createOscillator();o.type='triangle';o.frequency.setValueAtTime(f||784,t);
   const gn=ac.createGain();gn.gain.setValueAtTime(0.0001,t);gn.gain.exponentialRampToValueAtTime(0.17,t+0.03);
   o.connect(gn);gn.connect(sfxBus);o.start(t);
   voice={o,gn};
 }
 function stopVoice(){
   if(!voice)return;
-  try{
-    const t=ac.currentTime;
-    voice.gn.gain.setValueAtTime(0.17,t);voice.gn.gain.exponentialRampToValueAtTime(0.001,t+0.08);
-    voice.o.stop(t+0.12);
-  }catch(e){}
+  try{const t=ac.currentTime;voice.gn.gain.setValueAtTime(0.17,t);voice.gn.gain.exponentialRampToValueAtTime(0.001,t+0.08);voice.o.stop(t+0.12);}catch(e){}
   voice=null;
 }
-
-// ---------- プレイヤーが叩いた音 ----------
-// パーフェクトの「キラッ」は、いま鳴っている和音の音で鳴らす(曲と音程がそろう)
-function sparkle(t){
+function sparkle(t){ // ぴったりのときの「キラッ」。いま鳴っている和音の音で鳴らす
   if(playBuf('perfect',t))return;
-  const ch=chordAt(t);
-  bell(t+0.02,ch.tones[0]*2,0.3,0.16);bell(t+0.09,ch.tones[2]*2,0.4,0.13);
+  const ch=chordFreqs(t);
+  bell(t+0.02,ch[0]*2,0.3,0.15);bell(t+0.09,ch[2]*2,0.4,0.12);
 }
-// 電子音の代用。pf=false(ナイス=ちょいズレ)は少し低めにして「おしい」感じを出す
 function hitBody(kind,t,pf){
   const k=pf?1:0.94;
   switch(kind){
     case 'clap':  noise(t,0.09,0.5,'bandpass',1100*k);if(!pf)tone(t,660*k,0.08,'square',0.14);break;
     case 'star':  bell(t,1318.5*k,0.3,0.3);break;
     case 'frog':  sweep(t,220,540*k,0.12,'sine',0.4);break;
-    case 'count': kick(t);tone(t,330*k,0.15,'square',0.3);break;
+    case 'count': DRUM.t(t);tone(t,200*k,0.15,'sine',0.35);break;
     case 'mochi': kick(t);noise(t,0.08,0.4,'bandpass',700*k);break;
-    case 'chorus':if(!pf)tone(t,880*k,0.12,'square',0.18);break;
-    case 'rocket':noise(t,0.6,0.5,'highpass',1000);sweep(t,150,900,0.5,'sawtooth',0.22);break;
+    case 'chorus':tone(t,880*k,0.1,'triangle',0.12);break;
+    case 'rocket':noise(t,0.7,0.5,'highpass',900);sweep(t,150,900,0.6,'sawtooth',0.22);break;
     default:      noise(t,0.06,0.4,'highpass',3000);tone(t,660*k,0.1,'square',0.28);
   }
 }
 const HIT_KINDS=['batter','clap','star','frog','count','mochi','chorus','rocket'];
 function tapHitSnd(kind,t,pf){
-  const name='hit_'+(HIT_KINDS.includes(kind)?kind:'batter');
-  // ナイス(ちょいズレ)は素材も少し小さく・少し低く鳴らす
-  if(!playBuf(name,t,pf?1:0.8,pf?1:0.95))hitBody(kind,t,pf);
+  if(!playBuf('hit_'+(HIT_KINDS.includes(kind)?kind:'batter'),t,pf?1:0.8,pf?1:0.95))hitBody(kind,t,pf);
   if(pf)sparkle(t);
 }
+const barelySnd=t=>{noise(t,0.09,0.35,'lowpass',420);tone(t,150,0.12,'square',0.12);tone(t,158,0.12,'square',0.1);}; // ギリギリの「ボコッ」
 const explodeSnd=S('explode',t=>{noise(t,0.45,0.7,'lowpass',900);sweep(t,220,50,0.4,'sine',0.6);});
 const missSnd   =S('miss',   t=>sweep(t,260,70,0.4,'triangle',0.35));
 const whiffSnd  =S('whiff',  t=>noise(t,0.07,0.14,'bandpass',900));
 function jingle(kind){
   const t=ac.currentTime+0.05;
   if(!playBuf('jingle_'+kind,t)){
-    if(kind===2)[523.25,659.25,783.99,1046.5,1318.5].forEach((f,i)=>bell(t+i*0.12,f,0.5,0.22));
+    if(kind===2)[523.25,659.25,783.99,1046.5,1318.5].forEach((f,i)=>bell(t+i*0.11,f,0.5,0.22));
     else if(kind===1)[523.25,659.25,783.99].forEach((f,i)=>bell(t+i*0.15,f,0.45,0.22));
     else [392,311.13,246.94].forEach((f,i)=>tone(t+i*0.22,f,0.4,'triangle',0.22));
   }
   playBuf('voice_result'+kind,t+0.75);
 }
 
-// ---------- BGM ファイル ----------
-// sounds に bgm_ゲーム名(例: bgm_clap)か bgm があれば、電子音の伴奏の代わりに流す。
-// 曲は BPM 120 で作ること。曲の何秒目が「0拍目」かは sounds/settings.json の bgm_offset で合わせる。
+// ================= 音楽のしくみ =================
+const mtof=m=>440*Math.pow(2,(m-69)/12);
+const SCALES={major:[0,2,4,5,7,9,11],minor:[0,2,3,5,7,8,10]};
+function degMidi(key,sc,deg,oct,sharp){const s=SCALES[sc],i=deg-1;return key+s[((i%7)+7)%7]+12*(oct+Math.floor(i/7))+(sharp?1:0);}
+// 和音(1〜7度。'5M' のように M を付けると長三和音にする)
+function chordMidi(key,sc,deg){
+  const major=typeof deg==='string'&&deg.endsWith('M'),d=parseInt(deg,10);
+  const n=[0,2,4].map(k=>degMidi(key,sc,d+k,0));
+  if(major)n[1]=n[0]+4;
+  return n;
+}
+// メロディーの書き方: 1〜7 が音階(' で1オクターブ上、, で下、# で半音上)。- はのばす、. は休み。1文字が8分音符
+function parseMel(str){
+  return str.replace(/\|/g,' ').trim().split(/\s+/).map(tok=>{
+    if(tok==='-'||tok==='.')return tok;
+    const m=tok.match(/^(\d)(#?)([',]*)$/);
+    if(!m){console.warn('メロディーの書き方がちがう:',tok);return '.';}
+    return {deg:+m[1],sharp:!!m[2],oct:(m[3].match(/'/g)||[]).length-(m[3].match(/,/g)||[]).length};
+  });
+}
+// 曲の形: 前奏2小節 → A A B A A B A(各4小節。最初のAはメロディーなし) → しめ1小節
+const INTRO=8,SECS=7,SEC_LEN=16,SONG_BEATS=INTRO+SECS*SEC_LEN,END_BEATS=SONG_BEATS+4;
+const SEC_FORM=[{m:'A',lead:0},{m:'A',lead:1},{m:'B',lead:1},{m:'A',lead:1},{m:'A',lead:1,arp:1},{m:'B',lead:1,arp:1},{m:'A',lead:1,arp:1}];
+let songCtx=null; // いま鳴っている曲 {song,T0}
+function barChord(song,beat){
+  const bar=Math.floor((beat-INTRO)/4);
+  return song.prog[((bar%4)+4)%4];
+}
+function chordFreqs(t){
+  if(!songCtx)return [523.25,659.25,783.99];
+  const {song,T0}=songCtx,beat=(t-T0)/BEAT;
+  return chordMidi(song.key,song.scale,barChord(song,beat)).map(m=>mtof(m+12));
+}
+function chordFreqAtBeat(song,beat,idx){return mtof(chordMidi(song.key,song.scale,barChord(song,beat))[idx||1]+12);}
+// 曲を予約表に書きこむ
+function buildMusic(song,T0){
+  const B=60/song.bpm,mel={A:parseMel(song.A),B:parseMel(song.B)};
+  for(const k of ['A','B'])if(mel[k].length!==32)console.warn('メロディーが4小節(32個)ではない',song,k,mel[k].length);
+  const M=(t,fn)=>addSched(t,fn,true);
+  for(let bar=0;bar*4<END_BEATS;bar++){
+    const b0=bar*4,t0=T0+b0*B,intro=b0<INTRO;
+    const notes=chordMidi(song.key,song.scale,intro?song.prog[0]:barChord(song,b0));
+    if(b0>=SONG_BEATS){ // しめ
+      M(t0,()=>{kick(t0);crash(t0);notes.forEach(n=>{padN(t0,mtof(n),B*3,0.03);bell(t0,mtof(n+12),1.6,0.07);});bassN(t0,mtof(notes[0]-24),B*2);});
+      break;
+    }
+    const secIdx=intro?-1:Math.floor((b0-INTRO)/SEC_LEN);
+    const busy=secIdx>=0&&SEC_FORM[secIdx].m==='B';
+    // ドラム
+    for(const ins in song.drums){
+      const pat=song.drums[ins];
+      if(intro&&bar===0&&ins!=='h'&&ins!=='k'&&ins!=='t'&&ins!=='r')continue;
+      for(let i=0;i<16;i++){
+        const ch=pat[i];if(ch!=='x'&&ch!=='o')continue;
+        const t=t0+i*B/4;M(t,()=>DRUM[ins](t,ch==='o'));
+      }
+    }
+    if(!intro&&(b0-INTRO)%SEC_LEN===0)M(t0,()=>crash(t0));
+    if(busy&&song.drums.h==null)for(let i=0;i<8;i++){const t=t0+i*B/2;M(t,()=>hat(t,true));}
+    // ベース
+    if(!(intro&&bar===0))for(let i=0;i<8;i++){
+      const tk=song.bass[i];if(tk==='.')continue;
+      const root=notes[0]-24,m=tk==='R'?root:tk==='5'?root+7:tk==='O'?root+12:tk==='3'?notes[1]-24:root;
+      let len=1;while(song.bass[i+len]==='-')len++;
+      const t=t0+i*B/2;M(t,()=>bassN(t,mtof(m),len*B/2*0.9));
+    }
+    // 和音(1つめのA以降)
+    if(secIdx>=1)M(t0,()=>notes.forEach(n=>padN(t0,mtof(n),B*4,song.pad||0.022)));
+    // アルペジオ
+    if(secIdx>=0&&SEC_FORM[secIdx].arp&&song.arp)for(let i=0;i<8;i++){
+      const n=notes[[0,1,2,1,0,1,2,1][i]]+12+(i>=4?12:0),t=t0+i*B/2;
+      M(t,()=>INST[song.arp](t,mtof(n),B*0.4,0.45));
+    }
+  }
+  // メロディー
+  SEC_FORM.forEach((sec,k)=>{
+    if(!sec.lead)return;
+    const m=mel[sec.m],sb=INTRO+SEC_LEN*k;
+    m.forEach((tk,i)=>{
+      if(typeof tk!=='object')return;
+      let len=1;while(m[i+len]==='-')len++;
+      const t=T0+(sb+i*0.5)*B,f=mtof(degMidi(song.key,song.scale,tk.deg,tk.oct+(song.leadOct||0),tk.sharp));
+      M(t,()=>INST[song.lead](t,f,len*B/2*0.92,1));
+    });
+  });
+}
+// BGM ファイル(sounds に bgm_ゲーム名 があれば電子音の伴奏の代わりに流す。曲はそのゲームの BPM で作る)
 let bgmSrc=null;
-function bgmName(){return has('bgm_'+game)?'bgm_'+game:(has('bgm')?'bgm':null);}
-function startBgm(){
+function startBgm(id,T0){
   stopBgm();
-  const name=bgmName();if(!name)return;
+  const name=has('bgm_'+id)?'bgm_'+id:null;if(!name)return false;
   const s=ac.createBufferSource();s.buffer=bank[name];
-  const gn=ac.createGain();
-  gn.gain.value=soundCfg.vol&&soundCfg.vol[name]!=null?soundCfg.vol[name]:1;
+  const gn=ac.createGain();gn.gain.value=soundCfg.vol&&soundCfg.vol[name]!=null?soundCfg.vol[name]:1;
   s.connect(gn);gn.connect(musicBus);
   const o=soundCfg.bgm_offset,off=typeof o==='object'&&o?(+o[name]||0):(+o||0);
-  if(off>=0)s.start(songStart,off);else s.start(songStart-off);
-  bgmSrc={s,gn};
+  if(off>=0)s.start(T0,off);else s.start(T0-off);
+  bgmSrc={s,gn};return true;
 }
 function stopBgm(){
   if(!bgmSrc)return;
@@ -215,290 +312,612 @@ function stopBgm(){
   bgmSrc=null;
 }
 
-// ================= 楽曲データ(全ゲーム共通の伴奏) =================
-const BPM=120,BEAT=60/BPM,FLIGHT=2*BEAT;
-const P_WIN=0.06,OK_WIN=0.13,EAT_WIN=0.3,REL_OK=0.35;
-const LAST_BEAT=120;
-const chords=[
-  {root:130.81,tones:[523.25,659.25,783.99]},
-  {root: 98.00,tones:[493.88,587.33,783.99]},
-  {root:110.00,tones:[440.00,523.25,659.25]},
-  {root: 87.31,tones:[523.25,698.46,880.00]}
-];
-
-const CLAP_PATTERNS=[
-  [0,2],[0,2],[0,1,2],[0,1,2],
-  [0,2,3],[0,2,3],[0,1,2,3],[1,2,3],
-  [0,1.5,2],[0,1.5,2],[0,0.5,1,2],[0,2,2.5,3],
-  [0,1,2,3],[0,1,1.5,2]
-];
-const CHORUS_PATTERNS=[
-  [[0,2]],[[0,2]],
-  [[0,1],[2,1]],[[0,1],[2,1]],
-  [[0,3]],
-  [[0,0.5],[1,0.5],[2,1]],[[0,0.5],[1,0.5],[2,1]],
-  [[0,3.5]],
-  [[0,1],[1.5,1]],[[0,1],[1.5,1]],
-  [[0,0.5],[1,0.5],[2,0.5],[3,0.5]],
-  [[0,1.5],[2,1.5]],
-  [[0,0.5],[1,0.5],[2,1.5]],
-  [[0,3.5]]
-];
-const STAR_PATTERNS=[
-  [3,7],[3,7],[3,5,7],[3,5,7],
-  [1,3,5,7],[2,3,6,7],[3,4.5,6],[3,4.5,6],
-  [1.5,3,5.5,7],[1.5,3,5.5,7],[0,2,4,6],[1,3,5,7],
-  [3,4.5,6,7.5],[0,2,4,6]
-];
-const FROG_GO=[0,2,4,6,8,10,12,13];
-const COUNT_LENGTHS=[4,4,4,4,6,6,4,4,8,8,6,4,6,4,8,4,4,6,6,4,4,4];
-const BOMB_PATTERNS=[ // {balls,bombs}
-  {balls:[3,7],bombs:[]},{balls:[3,7],bombs:[]},
-  {balls:[3],bombs:[7]},{balls:[7],bombs:[3]},
-  {balls:[3,7],bombs:[6]},{balls:[3,6],bombs:[7]},
-  {balls:[6,7],bombs:[3]},{balls:[3,7],bombs:[6]},
-  {balls:[1,5,7],bombs:[3]},{balls:[3,7],bombs:[1,5]},
-  {balls:[1,3,7],bombs:[5]},{balls:[3,5],bombs:[1,7]},
-  {balls:[3,7],bombs:[5]},{balls:[4,5,7],bombs:[6]}
-];
-
-function buildSong(which){
-  const hits=[],cues=[],aux={};
-  const HN=(b,kind,rel)=>hits.push({b,kind,rel});
-  const C=(beat,kind,extra)=>cues.push(Object.assign({beat,kind},extra||{}));
-  const haiRuns=(st,offs)=>{let prev=-99;offs.forEach(o=>{if(o-prev>2.1)C(st+o-1,'hai');prev=o;});}; // 離れたノーツの1拍前に「ハイ!」
-  const secBatter=(st,offs)=>{haiRuns(st,offs);offs.forEach(o=>{HN(st+o,'batter');C(st+o-2,'throw');});};
-  const secStar  =(st,offs)=>{haiRuns(st,offs);offs.forEach(o=>{HN(st+o,'star');C(st+o-2,'starfall');});};
-  const secClap  =(st,offs)=>{C(st+3.5,'hai');offs.forEach(o=>{C(st+o,'clap');HN(st+4+o,'clap');});};
-  const secMochi =(st,offs)=>{C(st,'knead');C(st+2,'knead');C(st+3,'hai');offs.forEach(o=>HN(st+o,'mochi'));};
-  const secFrog  =(st,offs)=>offs.forEach(o=>HN(st+o,'frog'));
-  const secCount =(st,L)=>{for(let i=0;i<L-1;i++)C(st+i,'count',{label:String(i+1),f:523.25*Math.pow(2,i/6)});HN(st+L-1,'count');};
-  const secRocket=(st)=>{['3','2','1'].forEach((l,i)=>C(st+4+i,'rtick',{label:l,f:[880,784,698][i]}));HN(st+4,'rocket',st+7);};
-
-  if(which==='batter'){
-    for(let p=0;p<4;p++)secBatter(  8+p*8,[3,7]);
-    for(let p=0;p<4;p++)secBatter( 40+p*8,[3,6,7]);
-    for(let p=0;p<4;p++)secBatter( 72+p*8,[1,3,5,7]);
-    secBatter(104,[3,5,7]);secBatter(112,[4,5,6,7]);
-  }else if(which==='clap'){
-    CLAP_PATTERNS.forEach((pat,i)=>secClap(8+i*8,pat));
-  }else if(which==='chorus'){
-    CHORUS_PATTERNS.forEach((pat,i)=>{
-      const st=8+i*8;
-      C(st+3.5,'hai');
-      pat.forEach(sl=>{C(st+sl[0],'sing',{len:sl[1]});HN(st+4+sl[0],'chorus',st+4+sl[0]+sl[1]);});
-    });
-  }else if(which==='star'){
-    STAR_PATTERNS.forEach((pat,i)=>secStar(8+i*8,pat));
-  }else if(which==='frog'){
-    FROG_GO.forEach(i=>{
-      const st=8+i*8;
-      if(!FROG_GO.includes(i-1)){C(st-1,'go');C(st-0.5,'hai');}
-      secFrog(st,i===13?[0,1,2,3,4,4.5,5,5.5,6,7]:[0,1,2,3,4,5,6,7]);
-      if(!FROG_GO.includes(i+1)&&st+8<LAST_BEAT)C(st+8,'rest');
-    });
-  }else if(which==='count'){
-    let s=8;
-    COUNT_LENGTHS.forEach(L=>{secCount(s,L);s+=L;});
-  }else if(which==='rocket'){
-    for(let i=0;i<14;i++)secRocket(8+i*8);
-  }else if(which==='mochi'){
-    for(let i=0;i<14;i++){
-      const offs=i<7?[4,5,6]:(i<11?[4,5,6,7]:[4,5,6,7.5]);
-      secMochi(8+i*8,offs);
-    }
-  }else if(which==='bomb'){
-    BOMB_PATTERNS.forEach((pat,i)=>{
-      const st=8+i*8;
-      const all=pat.balls.concat(pat.bombs).sort((a,b)=>a-b);
-      pat.balls.forEach(o=>{ // ボールだけ「ハイ!」(ボムの前では鳴らさない)
-        const prev=Math.max(...all.filter(x=>x<o),-99);
-        if(o-prev>2.1)C(st+o-1,'hai');
-        HN(st+o,'batter');C(st+o-2,'throw');
-      });
-      pat.bombs.forEach(o=>{HN(st+o,'bomb');C(st+o-2,'bombthrow');});
-    });
-  }else if(which==='remix'){
-    const secs=['batter','star','mochi','frog','count','clap','batter'];
-    const labels=['⚾ うつ!','🌟 キャッチ!','🍡 ぺったん!','🐸 ぴょんぴょん!','🔢 かぞえて!','👏 まねっこ!','⚾ ラッシュ!'];
-    aux.sections=secs.map((id,k)=>({st:8+k*16,id}));
-    secs.forEach((id,k)=>{
-      const st=8+k*16;
-      C(st,'section',{label:labels[k]});
-      if(k===0)secBatter(st,[3,7,11,15]);
-      else if(k===1)secStar(st,[3,5,7,11,13,15]);
-      else if(k===2){secMochi(st,[4,5,6]);secMochi(st+8,[4,5,6]);}
-      else if(k===3){C(st-1,'go');C(st-0.5,'hai');secFrog(st,[0,1,2,3,4,5,6,7]);C(st+8,'rest');}
-      else if(k===4){for(let j=0;j<4;j++)secCount(st+j*4,4);}
-      else if(k===5){secClap(st,[0,1,2]);secClap(st+8,[0,1.5,2]);}
-      else secBatter(st,[1,3,5,7,9,11,12,13,14,15]);
-    });
-  }
-  return {hits,cues,aux};
+// ================= ゲームの中身 =================
+// 合図(cue)と、プレイヤーが入力する的(target)を「拍」で書く。E は書きこみ用の道具
+const rnd=b=>{const x=Math.sin(b*12.9898+78.233)*43758.5453;return x-Math.floor(x);};
+const CLAP_EASY=[[0,1,2],[0,2,3],[0,1,2,3],[0,2],[1,2,3]];
+const CLAP_TRICKY=[[0,1.5,2],[0,0.5,1,2],[0,2,2.5,3],[0.5,1,2],[0,1,1.5,2,3]];
+function clapCall(b,E,pat){pat.forEach(o=>{E.cue(b+o,'clap');E.tap(b+4+o,{snd:'clap'});});}
+function singCall(b,E,notes){
+  notes.forEach(([o,l],i)=>{
+    const f=chordFreqAtBeat(curDef().song,b+o,i%2?2:1);
+    E.cue(b+o,'sing',{len:l,f});E.hold(b+4+o,b+4+o+l,{snd:'chorus',f});
+  });
 }
+function countCall(b,E,labels,dons){
+  labels.forEach(([o,l],i)=>E.cue(b+o,'count',{label:l,f:l==='と'?660:523.25*Math.pow(2,i/7)}));
+  dons.forEach(o=>E.tap(b+o,{snd:'count'}));
+}
+function rocketCall(b,E,n){
+  E.cue(b,'ready');
+  for(let i=0;i<n;i++)E.cue(b+1+i,'rtick',{label:String(n-i),f:[1047,988,880,784,698][5-n+i]||784});
+  E.hold(b+1,b+1+n,{snd:'rocket',rocket:1});
+}
+const ball=(flight,arc,kind)=>({snd:'batter',ball:kind||'ball',flight,arc});
 
-// ================= ゲーム定義 =================
-const GAME_ORDER=['batter','clap','chorus','star','frog','count','rocket','mochi','bomb','remix'];
-const GAMES={
-  batter:{emoji:'⚾',title:'スターバッター',  input:'tap',   hint:'音をきいて ボールがとどく瞬間にタップ!'},
-  clap:  {emoji:'👏',title:'まねっこクラップ',input:'tap',   hint:'おてほんのあとに おなじリズムでタップ!'},
-  chorus:{emoji:'🎤',title:'ものまねコーラス',input:'hold',  hint:'おてほんとおなじ長さで 押して→はなす!'},
-  star:  {emoji:'🌟',title:'ほしキャッチ',    input:'tap',   hint:'ほしが かごに入る瞬間にタップ!'},
-  frog:  {emoji:'🐸',title:'ぴょんぴょんガエル',input:'tap', hint:'「ぴょんぴょん」の間は 1拍ごとにタップ!'},
-  count: {emoji:'🔢',title:'かぞえてドン!',   input:'tap',   hint:'カウントのつづきを ドン!とタップ!'},
-  rocket:{emoji:'🚀',title:'ロケットはっしゃ',input:'rocket',hint:'カウントで押して 発射の瞬間にはなす!'},
-  mochi: {emoji:'🍡',title:'もちつきうさぎ',  input:'tap',   hint:'こね・こねのあとに ぺったん×3!'},
-  bomb:  {emoji:'💣',title:'スリルバッター',  input:'tap',   hint:'ボールは打つ!黒いボムは よける!'},
-  remix: {emoji:'🎵',title:'リミックス',      input:'tap',   hint:'ぜんぶまぜまぜ!ついてきて!'}
+const GAME_DEFS={
+  batter:{
+    title:'スターバッター',scene:'batter',
+    desc:['タコ星人のボールを','とどく瞬間にタップして 打ちかえそう!'],
+    song:{bpm:116,key:60,scale:'major',prog:[1,5,6,4],lead:'square',leadOct:1,
+      drums:{k:'x.....x.x.......',s:'....x.......x...',h:'x.x.x.x.x.x.x.x.'},bass:'R.RRR.5.',
+      A:'5 . 5 6 5 - 3 - | 2 . 2 3 2 - 7, - | 3 . 3 5 6 - 5 3 | 4 - 3 - 2 - . .',
+      B:"1' - 7 6 5 - 3 - | 4 - 5 6 5 - 2 - | 3 5 1' 5 6 - 5 - | 4 3 2 3 5 - - ."},
+    types:{
+      pitch:{len:4,tag:'ふつうの球',learn:['「ヒュッ」と投げたら','2拍あとに タップ!'],build:(b,E)=>{E.cue(b,'throw');E.tap(b+2,ball(2,150));}},
+      fast: {len:3,tag:'はやい球',learn:['「ピュッ」は はやい球','1拍あとに タップ!'],build:(b,E)=>{E.cue(b,'throwfast');E.tap(b+1,ball(1,50));}},
+      slow: {len:5,tag:'ゆるい球',learn:['「ふわっ」は ゆるい球','3拍あとに タップ!'],build:(b,E)=>{E.cue(b,'throwslow');E.tap(b+3,ball(3,300));}},
+    },
+    practice:['pitch','fast','slow'],
+    chart:[
+      [[0,'pitch'],[4,'pitch'],[8,'pitch'],[12,'pitch']],
+      [[0,'pitch'],[4,'pitch'],[8,'pitch'],[12,'fast'],[14,'fast']],
+      [[0,'slow'],[4,'pitch'],[8,'slow'],[12,'fast'],[14,'fast']],
+      [[0,'pitch'],[4,'fast'],[6,'fast'],[8,'pitch'],[12,'pitch']],
+      [[0,'fast'],[2,'fast'],[4,'pitch'],[8,'slow'],[12,'fast'],[14,'fast']],
+      [[0,'pitch'],[2,'pitch'],[4,'pitch'],[6,'pitch'],[8,'slow'],[12,'fast'],[14,'fast']],
+      [[0,'pitch'],[4,'fast'],[6,'slow'],[10,'pitch'],[13,'fast']],
+    ],
+  },
+  clap:{
+    title:'まねっこクラップ',scene:'clap',
+    desc:['フラミンゴの手拍子を よく聞いて','つぎの小節で そっくり まねしよう!'],
+    song:{bpm:126,key:65,scale:'major',prog:[2,5,1,6],lead:'clav',leadOct:1,
+      drums:{k:'x..x..x...x.....',s:'....x.......x...',h:'oooooooooooooooo'},bass:'R.R5.RO.',
+      A:"6 . 4 . 2 - 1 2 | 7, . 2 4 5 - 3 - | 3 . 5 . 1' - 7 6 | 5 - 3 - 1 - . .",
+      B:"2' - 1' 6 4 - 6 - | 5 - 4 2 7, - 2 - | 1 3 5 1' 3' - 1' - | 6 - 5 3 2 - . ."},
+    types:{
+      easy:  {len:8,tag:'かんたんなリズム',learn:['フラミンゴが たたいた リズムを','4拍あとに まねしてね!'],build:(b,E,p)=>clapCall(b,E,CLAP_EASY[(p||0)%CLAP_EASY.length])},
+      tricky:{len:8,tag:'うらのリズム',learn:['こんどは うら拍も まざるよ','よく聞いて まねしよう!'],build:(b,E,p)=>clapCall(b,E,CLAP_TRICKY[(p||0)%CLAP_TRICKY.length])},
+    },
+    practice:['easy','tricky'],
+    chart:[
+      [[0,'easy',0],[8,'easy',1]],[[0,'easy',2],[8,'easy',3]],[[0,'tricky',0],[8,'tricky',1]],
+      [[0,'easy',4],[8,'tricky',2]],[[0,'easy',2],[8,'tricky',3]],[[0,'tricky',4],[8,'tricky',1]],[[0,'easy',2],[8,'tricky',0]],
+    ],
+  },
+  chorus:{
+    title:'ものまねコーラス',scene:'chorus',input:'hold',
+    desc:['スズメ先生が うたった長さを','押して→はなす で まねしよう!'],
+    song:{bpm:96,key:67,scale:'major',prog:[1,4,2,5],lead:'tri',leadOct:0,pad:0.026,
+      drums:{k:'x.......x.......',s:'........x.......',h:'x...x...x...x...'},bass:'R...5...',
+      A:"3 - - 2 1 - 5, - | 6, - 1 - 4 - 3 - | 2 - - 1 6, - 1 - | 2 - - - 7, - . .",
+      B:"5 - - 6 5 - 3 - | 4 - 3 - 1 - 3 - | 2 - 3 - 4 - 6 - | 5 - - - 5 - . ."},
+    types:{
+      short:{len:8,tag:'みじかい声',learn:['先生が うたったら 4拍あとに','同じ長さだけ 押してね!'],build:(b,E)=>singCall(b,E,[[0,1]])},
+      long: {len:8,tag:'ながい声',learn:['ながい声は','ながーく 押しつづけて!'],build:(b,E)=>singCall(b,E,[[0,2]])},
+      two:  {len:8,tag:'2回の声',learn:['2回うたったら','2回 押してはなす!'],build:(b,E)=>singCall(b,E,[[0,1],[2,1]])},
+      quick:{len:8,tag:'はやい声',learn:['みじかく2回は','ちょん ちょん と押す!'],build:(b,E)=>singCall(b,E,[[0,0.5],[1,0.5]])},
+      long3:{len:8,tag:'すごくながい声',learn:[],build:(b,E)=>singCall(b,E,[[0,3]])},
+    },
+    practice:['short','long','two','quick'],
+    chart:[
+      [[0,'short'],[8,'long']],[[0,'short'],[8,'two']],[[0,'long3'],[8,'two']],
+      [[0,'quick'],[8,'long']],[[0,'two'],[8,'quick']],[[0,'long3'],[8,'quick']],[[0,'two'],[8,'long']],
+    ],
+  },
+  star:{
+    title:'ほしキャッチ',scene:'star',
+    desc:['キラッと鳴ったら 星がふってくる','かごに入る瞬間に タップ!'],
+    song:{bpm:132,key:69,scale:'major',prog:[1,3,4,5],lead:'bell',leadOct:0,arp:'bell',
+      drums:{k:'x.......x.......',s:'....x.......x...',h:'..x...x...x...x.'},bass:'R.5.O.5.',
+      A:"3' - 2' 1' 5 - 3 - | 3' - 2' 7 5 - - . | 4' - 3' 1' 6 - 4 - | 5' - 4' 2' 7 - - .",
+      B:"1' 2' 3' 5' 3' - 1' - | 7 1' 2' 3' 2' - 7 - | 6 7 1' 4' 3' - 1' - | 2' - 5 - 7 - 2' -"},
+    types:{
+      star:  {len:4,tag:'ふつうの星',learn:['「キラッ」と鳴ったら','2拍あとに キャッチ!'],build:(b,E)=>{E.cue(b,'twinkle');E.tap(b+2,{snd:'star',star:1,flight:2,dx:rnd(b)});}},
+      double:{len:4,tag:'2つの星',learn:['「キラキラッ」は 2つ','2拍あとに タタッ!'],build:(b,E)=>{E.cue(b,'twinkle');E.cue(b+0.5,'twinkle');E.tap(b+2,{snd:'star',star:1,flight:2,dx:rnd(b)});E.tap(b+2.5,{snd:'star',star:1,flight:2,dx:rnd(b+0.5)});}},
+      shoot: {len:2,tag:'ながれ星',learn:['「シュッ」は ながれ星','1拍あとに キャッチ!'],build:(b,E)=>{E.cue(b,'shoot');E.tap(b+1,{snd:'star',star:1,flight:1,shoot:1,dx:rnd(b)});}},
+      triple:{len:4,tag:'3つの星',learn:[],build:(b,E)=>{for(let i=0;i<3;i++){E.cue(b+i*0.5,'twinkle');E.tap(b+2+i*0.5,{snd:'star',star:1,flight:2,dx:rnd(b+i)});}}},
+    },
+    practice:['star','double','shoot'],
+    chart:[
+      [[0,'star'],[4,'star'],[8,'star'],[12,'star']],
+      [[0,'star'],[4,'double'],[8,'star'],[12,'double']],
+      [[0,'shoot'],[2,'shoot'],[4,'star'],[8,'triple'],[13,'shoot']],
+      [[0,'double'],[4,'star'],[7,'shoot'],[10,'star'],[12,'star']],
+      [[0,'triple'],[4,'triple'],[8,'star'],[11,'shoot'],[13,'shoot']],
+      [[0,'star'],[2,'shoot'],[4,'double'],[7,'shoot'],[9,'triple'],[12,'star']],
+      [[0,'double'],[4,'double'],[8,'triple'],[12,'star']],
+    ],
+  },
+  frog:{
+    title:'ぴょんぴょんガエル',scene:'frog',
+    desc:['先生の「ケロ ケロ」のあとに','先生と いっしょに ジャンプ!'],
+    song:{bpm:120,key:62,scale:'major',prog:[1,4,1,5],lead:'square',leadOct:0,
+      drums:{k:'x...x...x...x...',s:'..x...x...x...x.'},bass:'R.5.R.5.',
+      A:"1 . 3 . 5 . 3 . | 4 . 6 . 1' - . . | 5 . 3 . 1 . 3 . | 2 . 5, . 7, - . .",
+      B:"5 5 6 5 3 - 1 - | 6 6 1' 6 4 - . . | 5 5 6 5 3 - 1 - | 2 3 4 3 2 - 5, -"},
+    types:{
+      jump: {len:4,tag:'ジャンプ',learn:['「ケロ ケロ」のつぎの拍で','ジャンプ!'],build:(b,E)=>{E.cue(b,'croak');E.cue(b+1,'croak');E.tap(b+2,{snd:'frog',frog:1});}},
+      jump2:{len:4,tag:'2回ジャンプ',learn:['こんどは つづけて 2回','ジャンプ ジャンプ!'],build:(b,E)=>{E.cue(b,'croak');E.cue(b+1,'croak');E.tap(b+2,{snd:'frog',frog:1});E.tap(b+3,{snd:'frog',frog:1});}},
+      hop3: {len:4,tag:'3連ジャンプ',learn:['はやい「ケロケロケロ」は','同じリズムで 3回ジャンプ!'],build:(b,E)=>{for(let i=0;i<3;i++){E.cue(b+i*0.5,'croak',{hi:1});E.tap(b+2+i*0.5,{snd:'frog',frog:1});}}},
+    },
+    practice:['jump','jump2','hop3'],
+    chart:[
+      [[0,'jump'],[4,'jump'],[8,'jump'],[12,'jump']],
+      [[0,'jump'],[4,'jump2'],[8,'jump'],[12,'jump2']],
+      [[0,'hop3'],[4,'jump'],[8,'hop3'],[12,'jump2']],
+      [[0,'jump'],[4,'hop3'],[8,'jump2'],[12,'jump']],
+      [[0,'hop3'],[4,'hop3'],[8,'hop3'],[12,'jump']],
+      [[0,'jump2'],[4,'hop3'],[8,'jump2'],[12,'hop3']],
+      [[0,'jump'],[4,'hop3'],[8,'jump2'],[12,'jump']],
+    ],
+  },
+  count:{
+    title:'かぞえてドン!',scene:'count',
+    desc:['タヌキの かけ声の つづきを','太鼓で「ドン!」と たたこう!'],
+    song:{bpm:112,key:62,scale:'minor',prog:[1,7,6,7],lead:'tri',leadOct:1,
+      drums:{t:'x..x..x.x...x...',r:'..x...x...x...x.',h:'x.x.x.x.x.x.x.x.'},bass:'R.R.R.R.',
+      A:"1 . 1 3 4 . 3 1 | 7, . 7, 1 3 - 1 - | 6, . 6, 1 3 - 1 - | 7, . 1 3 4 - 5 -",
+      B:"5 - 4 5 1' - 7 5 | 4 - 3 4 7 - 5 4 | 3 - 1 3 4 - 3 1 | 7, - 1 - 3 - 4 -"},
+    types:{
+      count3:{len:4,tag:'3つ数えてドン',learn:['「1、2、3」の つぎに','ドン!'],build:(b,E)=>countCall(b,E,[[0,'1'],[1,'2'],[2,'3']],[3])},
+      quick: {len:4,tag:'はやい数え',learn:['「1と2と」は はやい数え','つぎの拍で ドン!'],build:(b,E)=>countCall(b,E,[[0,'1'],[0.5,'と'],[1,'2'],[1.5,'と']],[2])},
+      double:{len:4,tag:'ドンドン',learn:['「1、2」の あとは','ドンドン!と 2回'],build:(b,E)=>countCall(b,E,[[0,'1'],[1,'2']],[2,2.5])},
+    },
+    practice:['count3','quick','double'],
+    chart:[
+      [[0,'count3'],[4,'count3'],[8,'count3'],[12,'count3']],
+      [[0,'count3'],[4,'double'],[8,'count3'],[12,'double']],
+      [[0,'quick'],[4,'count3'],[8,'quick'],[12,'double']],
+      [[0,'double'],[4,'quick'],[8,'count3'],[12,'quick']],
+      [[0,'count3'],[4,'quick'],[8,'double'],[12,'double']],
+      [[0,'quick'],[4,'quick'],[8,'double'],[12,'count3']],
+      [[0,'double'],[4,'quick'],[8,'count3'],[12,'double']],
+    ],
+  },
+  rocket:{
+    title:'ロケットはっしゃ',scene:'rocket',input:'hold',
+    desc:['ピピッ のあと カウントの はじめで押して','発射の瞬間に はなそう!'],
+    song:{bpm:120,key:64,scale:'minor',prog:[1,6,3,7],lead:'saw',leadOct:0,
+      drums:{k:'x...x...x...x...',s:'....x.......x...',h:'x.x.x.x.x.x.x.x.'},bass:'RRRRRRRR',
+      A:"5 - 4 3 4 - 5 - | 3 - 1 6, 3 - - . | 5 - 6 5 4 - 3 - | 2 - 1 2 4 - - .",
+      B:"1' - 7 5 1' - 7 5 | 6 - 5 3 6 - 5 3 | 5 - 3 5 7 - 5 3 | 4 - 2 4 7 - 6 4"},
+    types:{
+      small:{len:6,tag:'ふつうのロケット',learn:['ピピッ「3、2、1」','「3」で押して 発射で はなす!'],build:(b,E)=>rocketCall(b,E,3)},
+      quick:{len:4,tag:'はやいロケット',learn:['「2、1」だけの ときも','「2」で押して 発射で はなす!'],build:(b,E)=>rocketCall(b,E,2)},
+      long: {len:8,tag:'大きいロケット',learn:['「5」からの ときは','ながーく ためて はなす!'],build:(b,E)=>rocketCall(b,E,5)},
+    },
+    practice:['small','quick','long'],
+    chart:[
+      [[0,'small'],[8,'small']],
+      [[0,'quick'],[4,'quick'],[8,'small']],
+      [[0,'long'],[8,'quick'],[12,'quick']],
+      [[0,'small'],[6,'quick'],[10,'small']],
+      [[0,'quick'],[4,'quick'],[8,'quick'],[12,'quick']],
+      [[0,'long'],[8,'small']],
+      [[0,'quick'],[4,'small'],[10,'quick']],
+    ],
+  },
+  mochi:{
+    title:'もちつきうさぎ',scene:'mochi',
+    desc:['おじいさんが「こねっ」としたら','すぐ つぎの拍で ぺったん!'],
+    song:{bpm:104,key:60,scale:'major',prog:[1,6,4,5],lead:'koto',leadOct:1,
+      drums:{k:'x.......x.......',r:'....x.......x...',h:'..o...o...o...o.'},bass:'R...5...',
+      A:"3 - 5 6 5 - 3 - | 6 - 1' 6 5 - 3 - | 2 - 3 5 6 - 5 3 | 2 - - 3 2 - . .",
+      B:"5 - 6 1' 2' - 1' 6 | 1' - 6 5 3 - . . | 6 - 5 6 1' - 6 5 | 3 - 2 3 2 - . ."},
+    types:{
+      pound: {len:2,tag:'ぺったん',learn:['「こねっ」の 1拍あとに','ぺったん!'],build:(b,E)=>{E.cue(b,'knead');E.tap(b+1,{snd:'mochi',mochi:1});}},
+      double:{len:2,tag:'2回ぺったん',learn:['「こねっ」のあと','ぺったん ぺったん!(はやく2回)'],build:(b,E)=>{E.cue(b,'knead');E.tap(b+1,{snd:'mochi',mochi:1});E.tap(b+1.5,{snd:'mochi',mochi:1});}},
+      triple:{len:4,tag:'3回ぺったん',learn:['ときどき 3回','ぺた ぺた ぺったん!'],build:(b,E)=>{E.cue(b,'knead');[1,1.5,2].forEach(o=>E.tap(b+o,{snd:'mochi',mochi:1}));}},
+    },
+    practice:['pound','double','triple'],
+    chart:[
+      [[0,'pound'],[2,'pound'],[4,'pound'],[6,'pound'],[8,'pound'],[10,'pound'],[12,'pound'],[14,'pound']],
+      [[0,'pound'],[2,'pound'],[4,'double'],[6,'pound'],[8,'pound'],[10,'double'],[12,'pound'],[14,'double']],
+      [[0,'triple'],[4,'pound'],[8,'triple'],[12,'pound'],[14,'pound']],
+      [[0,'double'],[2,'double'],[4,'double'],[6,'pound'],[8,'triple'],[12,'pound'],[14,'double']],
+      [[0,'pound'],[2,'pound'],[4,'triple'],[8,'double'],[10,'double'],[12,'triple']],
+      [[0,'triple'],[4,'triple'],[8,'pound'],[10,'pound'],[12,'double'],[14,'double']],
+      [[0,'pound'],[2,'pound'],[4,'pound'],[6,'pound'],[8,'double'],[10,'double'],[12,'triple']],
+    ],
+  },
+  bomb:{
+    title:'スリルバッター',scene:'batter',
+    desc:['ボールは 打つ!','黒いボムは 打たずに 見おくる!'],
+    song:{bpm:124,key:57,scale:'minor',prog:[1,4,'5M',1],lead:'saw',leadOct:1,
+      drums:{k:'x..x..x.x..x..x.',s:'....x.......x...',h:'x.x.x.x.x.x.x.x.'},bass:'R.RR.RR.',
+      A:"1 . 3 . 5 . 3 1 | 4 . 6 . 1' - 6 4 | 7#, . 2 . 5 . 2 7#, | 1 - - . 5, - - .",
+      B:"5 5 6 5 3 - 1 - | 6 6 1' 6 4 - 2 - | 7# 1' 2' 7# 5 - 3 - | 1 - 5, - 1 - . ."},
+    types:{
+      pitch:   {len:4,tag:'ボールを打つの',learn:['「ヒュッ」は ボール','2拍あとに 打つ!'],build:(b,E)=>{E.cue(b,'throw');E.tap(b+2,ball(2,150));}},
+      bomb:    {len:4,tag:'ボムを見おくるの',learn:['「ブーン」は ボム!','タップしないで 見おくって!'],build:(b,E)=>{E.cue(b,'bombthrow');E.avoid(b+2,ball(2,150,'bomb'));}},
+      fast:    {len:3,tag:'はやいボール',learn:['「ピュッ」は はやいボール','1拍あとに 打つ!'],build:(b,E)=>{E.cue(b,'throwfast');E.tap(b+1,ball(1,50));}},
+      bombfast:{len:3,tag:'はやいボム',learn:[],build:(b,E)=>{E.cue(b,'bombfast');E.avoid(b+1,ball(1,50,'bomb'));}},
+    },
+    practice:['pitch','bomb','fast'],
+    chart:[
+      [[0,'pitch'],[4,'pitch'],[8,'bomb'],[12,'pitch']],
+      [[0,'pitch'],[4,'bomb'],[8,'pitch'],[12,'bomb'],[14,'fast']],
+      [[0,'bomb'],[2,'pitch'],[4,'bomb'],[6,'pitch'],[8,'fast'],[10,'bombfast'],[12,'pitch']],
+      [[0,'pitch'],[4,'pitch'],[6,'bombfast'],[8,'pitch'],[12,'bomb']],
+      [[0,'bomb'],[2,'bomb'],[4,'pitch'],[8,'fast'],[10,'bombfast'],[12,'pitch']],
+      [[0,'pitch'],[2,'pitch'],[4,'pitch'],[6,'bomb'],[8,'pitch'],[10,'bomb'],[12,'fast'],[13,'pitch']],
+      [[0,'bomb'],[2,'pitch'],[4,'bombfast'],[6,'fast'],[8,'pitch'],[10,'bomb'],[12,'pitch']],
+    ],
+  },
+  remix:{
+    title:'リミックス',scene:'batter',
+    desc:['これまでの ゲームが','メドレーで つぎつぎ やってくる!'],
+    song:{bpm:120,key:58,scale:'major',prog:[1,6,2,5],lead:'square',leadOct:1,arp:'bell',
+      drums:{k:'x.....x.x.......',s:'....x.......x...',h:'x.x.x.x.x.x.x.x.',c:'....x.......x...'},bass:'R.RR5.R5',
+      A:"1 - 3 5 6 - 5 - | 3 - 1 3 6, - . . | 2 - 4 6 1' - 6 4 | 7, - 2 4 5 - . .",
+      B:"5 - 1' - 7 6 5 - | 6 - 3 - 1 - 3 - | 4 - 6 - 1' - 2' - | 7 - 5 - 2 - 5 -"},
+    sections:[
+      {scene:'batter',label:'スターバッター'},{scene:'clap',label:'まねっこクラップ'},{scene:'star',label:'ほしキャッチ'},
+      {scene:'mochi',label:'もちつきうさぎ'},{scene:'frog',label:'ぴょんぴょんガエル'},{scene:'count',label:'かぞえてドン!'},{scene:'batter',label:'スリルバッター'}],
+    chart:[
+      [[0,'batter:pitch'],[4,'batter:pitch'],[8,'batter:fast'],[10,'batter:fast'],[12,'batter:pitch']],
+      [[0,'clap:easy',0],[8,'clap:tricky',0]],
+      [[0,'star:star'],[4,'star:double'],[8,'star:shoot'],[10,'star:star'],[12,'star:triple']],
+      [[0,'mochi:pound'],[2,'mochi:pound'],[4,'mochi:double'],[6,'mochi:pound'],[8,'mochi:triple'],[12,'mochi:pound'],[14,'mochi:double']],
+      [[0,'frog:jump'],[4,'frog:hop3'],[8,'frog:jump2'],[12,'frog:jump']],
+      [[0,'count:count3'],[4,'count:quick'],[8,'count:double'],[12,'count:count3']],
+      [[0,'bomb:pitch'],[4,'bomb:bomb'],[6,'bomb:pitch'],[8,'bomb:fast'],[10,'bomb:bombfast'],[12,'bomb:pitch']],
+    ],
+  },
 };
+const GAME_ORDER=['batter','clap','chorus','star','frog','count','rocket','mochi','bomb','remix'];
+const curDef=()=>GAME_DEFS[cur];
+function typeOf(def,name){ // 'clap:easy' のように別のゲームの型も使える(リミックス用)
+  if(name.includes(':')){const [gid,tn]=name.split(':');return {t:GAME_DEFS[gid].types[tn],tag:GAME_DEFS[gid].title};}
+  return {t:def.types[name],tag:def.types[name].tag};
+}
 
-// ================= ゲーム状態 =================
-let game='batter';
-let state='title';
+// ================= 進みぐあい(ブラウザに保存) =================
+let progress={};
+try{progress=JSON.parse(localStorage.getItem('rs_progress')||'{}');}catch(e){progress={};}
+const UNLOCK_ALL=/[?&]all\b/.test(location.search);
+function saveProgress(){localStorage.setItem('rs_progress',JSON.stringify(progress));}
+function isUnlocked(id){
+  if(UNLOCK_ALL)return true;
+  const i=GAME_ORDER.indexOf(id);
+  if(id==='remix')return GAME_ORDER.slice(0,9).every(k=>(progress[k]||{}).best>=1);
+  return i===0||(progress[GAME_ORDER[i-1]]||{}).best>=1;
+}
+
+// ================= 状態 =================
+let state='title';  // title / map / intro / practice / play / result / calib
+let cur='batter';
+let BEAT=0.5,T0=0;
 let calib=+(localStorage.getItem('sb_calib')||0);
-let notes=[],cues=[],aux={},songStart=0,songEnd=0,stepIdx=0,cueIdx=0;
-let combo=0,maxCombo=0,cnt={p:0,o:0,m:0},rating=0;
-let swingT=-9,mood={kind:'idle',until:0};
-let popups=[],parts=[];
-let heldNote=null,pointerHeld=false;
+let sched=[];       // 予約した音 {t,fn,music,done}
+let cues=[];        // 合図 {time,kind,data}
+let targets=[];     // 的 {type,t,tEnd,data,tag,rep,state,res,score,hitAt,finAt}
+let swingT=-9,mood={kind:'idle',until:0},heldT=null,pointerHeld=false;
+let parts=[],stateT=0,endAt=0,newUnlock=null;
+let pr=null;        // 練習の進みぐあい
+let result=null;    // 結果 {score,rating,lines,nomiss}
 
-function startGame(which){
-  game=which;state='playing';
-  const song=buildSong(which);
-  songStart=ac.currentTime+0.35;
-  notes=song.hits.map(h=>({beat:h.b,kind:h.kind,time:songStart+h.b*BEAT,
-    relTime:h.rel!==undefined?songStart+h.rel*BEAT:null,
-    state:'pending',result:null,provisional:null,hitAt:0,finAt:0}));
-  cues=song.cues.map(c=>Object.assign({},c,{time:songStart+c.beat*BEAT}));
-  cues.sort((a,b)=>a.time-b.time); // スケジューラは時刻順が前提
-  aux=song.aux;
-  songEnd=songStart+(LAST_BEAT+1)*BEAT;
-  stepIdx=0;cueIdx=0;combo=0;maxCombo=0;cnt={p:0,o:0,m:0};
-  popups=[];parts=[];swingT=-9;mood={kind:'idle',until:0};
-  heldNote=null;pointerHeld=false;stopVoice();
-  startBgm();
-}
-function chordAt(t){ // その時刻に伴奏で鳴っている和音
-  const beat=(t-songStart)/BEAT;
-  if(state!=='playing'||beat<8||beat>=LAST_BEAT)return chords[0];
-  return chords[Math.floor((beat-8)/4)%4];
-}
-function sceneOf(now){ // リミックスは区間ごとにシーンが変わる
-  if(game!=='remix')return game;
-  const beat=(now-songStart)/BEAT;
-  const i=Math.max(0,Math.min(6,Math.floor((beat-8)/16)));
-  return aux.sections?aux.sections[i].id:'batter';
-}
-
-// ================= スケジューラ =================
-const LOOK=0.18;
-function schedule(){
-  if(state!=='playing')return;
-  const now=ac.currentTime;
-  while(stepIdx<=LAST_BEAT*2){
-    const t=songStart+stepIdx*BEAT/2;
-    if(t>now+LOOK)break;
-    const s=stepIdx,bi=s>>1,off=s&1;
-    route=musicBus;
-    const synthMusic=!bgmSrc; // BGM ファイルがあるときは電子音の伴奏を鳴らさない(カウントだけ鳴らす)
-    if(!off){
-      if(bi<8){if(synthMusic)hat(t);if(bi>=4)tick(t,bi===7?1245:830);}
-      else if(!synthMusic){}
-      else if(bi<LAST_BEAT){(bi%4===0||bi%4===2)?kick(t):snare(t);}
-      else{
-        kick(t);noise(t,0.5,0.3,'highpass',6000);
-        chords[0].tones.concat([1046.5]).forEach(f=>bell(t,f,1.2,0.12));
-      }
-    }
-    if(synthMusic&&bi>=8&&bi<LAST_BEAT){
-      hat(t,off);
-      const ch=chords[Math.floor((bi-8)/4)%4];
-      bassN(t,off?ch.root*2:ch.root);
-      if(bi>=16&&!off&&(bi-8)%4===0)ch.tones.forEach(f=>padN(t,f/2,4*BEAT,0.028));
-      if(bi>=24)leadN(t,ch.tones[[0,1,2,1,2,1,0,1][s%8]]);
-    }
-    route=sfxBus;
-    stepIdx++;
+const LOOK=0.2;
+function addSched(t,fn,music){sched.push({t,fn,music:!!music,done:false});}
+function runSched(now){
+  for(const e of sched){
+    if(e.done||e.t>now+LOOK)continue;
+    e.done=true;
+    if(e.t<now-0.1)continue; // 遅れすぎた音は鳴らさない
+    route=e.music?musicBus:sfxBus;
+    try{e.fn();}catch(err){console.error(err);}
   }
-  while(cueIdx<cues.length&&cues[cueIdx].time<now+LOOK){
-    const c=cues[cueIdx],t=Math.max(c.time,now+0.005);
-    switch(c.kind){
-      case 'throw':throwSnd(t);break;
-      case 'bombthrow':bombThrowSnd(t);break;
-      case 'clap':leaderClap(t);break;
-      case 'sing':singDemo(t,c.len*BEAT);break;
-      case 'starfall':starFallSnd(t);break;
-      case 'go':goSnd(t);break;
-      case 'rest':restSnd(t);break;
-      case 'count':countVoice(t,c.label,c.f,countTick);break;
-      case 'rtick':countVoice(t,c.label,c.f,rtickSnd);break;
-      case 'knead':kneadSnd(t);break;
-      case 'hai':haiSnd(t);break;
-      case 'section':sectionSnd(t);break;
+  route=sfxBus;
+  if(sched.length>400&&sched.every((e,i)=>i>200||e.done))sched=sched.filter(e=>!e.done);
+}
+function emitter(base,tag,rep){
+  const at=b=>base+b*BEAT;
+  const mk=(type,t,tEnd,data)=>({type,t,tEnd,data:data||{},tag,rep,state:'pending',res:null,score:0,hitAt:0,finAt:0});
+  return {
+    cue:(b,kind,data)=>{const t=at(b);cues.push({time:t,kind,data:data||{}});addSched(t,()=>playCue(kind,t,data));},
+    tap:(b,data)=>targets.push(mk('tap',at(b),null,data)),
+    hold:(b,e,data)=>targets.push(mk('hold',at(b),at(e),data)),
+    avoid:(b,data)=>targets.push(mk('avoid',at(b),null,data)),
+  };
+}
+function resetPlayfield(){
+  sched=[];cues=[];targets=[];parts=[];
+  swingT=-9;mood={kind:'idle',until:0};heldT=null;pointerHeld=false;stopVoice();stopBgm();
+}
+
+// ---------- 本番 ----------
+function startPlay(id){
+  cur=id;const def=curDef();
+  resetPlayfield();
+  BEAT=60/def.song.bpm;
+  T0=ac.currentTime+0.4;
+  songCtx={song:def.song,T0};
+  if(!startBgm(id,T0))buildMusic(def.song,T0);
+  def.chart.forEach((sec,k)=>{
+    const sb=INTRO+k*SEC_LEN;
+    if(def.sections){const E=emitter(T0,'',null);E.cue(sb-1,'section',{label:def.sections[k].label});}
+    sec.forEach(([o,name,p])=>{
+      const {t,tag}=typeOf(def,name);
+      t.build(sb+o,emitter(T0,tag,null),p);
+    });
+  });
+  endAt=T0+END_BEATS*BEAT+0.8;
+  state='play';stateT=ac.currentTime;
+}
+function sceneAt(now){
+  const def=curDef();
+  if(!def.sections)return def.scene;
+  const k=Math.max(0,Math.min(SECS-1,Math.floor(((now-T0)/BEAT-INTRO)/SEC_LEN)));
+  return def.sections[k].scene;
+}
+
+// ---------- 練習 ----------
+// 型ごとに「説明 → 2回うまくできるまでくり返す」。全部おわったら本番へ。いつでも「とばす」で本番へ行ける
+const PR_NEED=2;
+function startPractice(id){
+  cur=id;const def=curDef();
+  resetPlayfield();
+  BEAT=60/def.song.bpm;
+  T0=ac.currentTime+0.5;
+  songCtx={song:def.song,T0:T0-INTRO*BEAT};
+  pr={idx:0,phase:'show',phaseBeat:0,got:0,metro:0,rep:0,repBeat:0,lastRep:null,flash:null};
+  state='practice';stateT=ac.currentTime;
+}
+function practiceTick(now){
+  const def=curDef(),beat=(now-T0)/BEAT;
+  // メトロノーム代わりの軽い伴奏
+  while(T0+pr.metro*BEAT<now+LOOK){
+    const t=T0+pr.metro*BEAT,b=pr.metro;
+    addSched(t,()=>{kick(t);hat(t);if(b%2===1)DRUM.c(t);},true);
+    addSched(t+BEAT/2,()=>hat(t+BEAT/2,true),true);
+    if(b%4===0){const notes=chordMidi(def.song.key,def.song.scale,def.song.prog[(b/4)%4]);addSched(t,()=>{bassN(t,mtof(notes[0]-24),BEAT*0.9);notes.forEach(n=>padN(t,mtof(n),BEAT*4,0.015));},true);}
+    pr.metro++;
+  }
+  const type=def.types[def.practice[pr.idx]];
+  if(pr.phase==='show'||pr.phase==='ok'){
+    if(beat>=pr.phaseBeat+4){
+      if(pr.phase==='ok'){
+        pr.idx++;pr.got=0;
+        if(pr.idx>=def.practice.length){pr.phase='ready';pr.phaseBeat=Math.ceil(beat);return;}
+      }
+      pr.phase='reps';pr.lastRep=null;
     }
-    cueIdx++;
+    return;
+  }
+  if(pr.phase==='ready'){if(beat>=pr.phaseBeat+4)startPlay(cur);return;}
+  // くり返し
+  const repTs=targets.filter(t=>t.rep===pr.lastRep);
+  const repDone=pr.lastRep==null||repTs.every(t=>t.state==='done');
+  if(pr.lastRep!=null&&repDone&&!pr.judged){
+    pr.judged=true;
+    const ok=repTs.every(t=>t.res!=='miss');
+    if(ok){pr.got++;pr.flash={txt:pr.got>=PR_NEED?'OK!':'いいね!',col:PAL.teal,t:now};}
+    else pr.flash={txt:'もういちど!',col:PAL.red,t:now};
+    if(pr.got>=PR_NEED){pr.phase='ok';pr.phaseBeat=Math.ceil(beat)+1;sectionSnd(now+0.05);return;}
+  }
+  if(repDone){
+    const start=Math.max(Math.ceil(beat)+1,pr.repBeat);
+    pr.rep++;pr.lastRep=pr.rep;pr.judged=false;
+    type.build(start,emitter(T0,type.tag,pr.rep),pr.rep);
+    pr.repBeat=start+type.len+2;
   }
 }
 
 // ================= 判定 =================
-function latency(){return calib/1000+(ac.outputLatency||0);}
-function fxPoint(){
-  const sc=sceneOf(ac?ac.currentTime:0);
-  if(sc==='batter'||sc==='bomb')return CONTACT;
+const JUST=0.045,GOOD=0.085,BARELY=0.135;
+const SCORE={just:1,good:0.9,barely:0.5,miss:0};
+const RANK=['miss','barely','good','just'];
+const lat=()=>calib/1000+(ac.outputLatency||0);
+function grade(d,k){d=Math.abs(d);k=k||1;return d<=JUST*k?'just':d<=GOOD*k?'good':d<=BARELY*k?'barely':null;}
+const worse=(a,b)=>RANK.indexOf(a)<RANK.indexOf(b)?a:b;
+function fxPoint(now){
+  const sc=sceneAt(now);
+  if(sc==='batter')return CONTACT;
   if(sc==='star')return {x:BEAR.x,y:basketY()};
+  if(sc==='frog')return {x:RIGHT.x,y:RIGHT.foot-120};
+  if(sc==='mochi')return {x:USU.x,y:USU.foot-130};
+  if(sc==='rocket')return {x:RPAD.x,y:RPAD.foot-150};
   return {x:RIGHT.x,y:RIGHT.foot-200};
 }
-function applyResult(n,res,now,missTxt){
-  n.state='done';n.result=res;n.finAt=now;
-  if(res==='miss'){
-    cnt.m++;combo=0;missSnd(now);
-    popup(missTxt||'ミス…','#8d99ae');mood={kind:'sad',until:now+0.6};
-  }else{
-    const pf=res==='perfect';
-    combo++;maxCombo=Math.max(combo,maxCombo);
-    const fp=fxPoint();
-    if(pf){cnt.p++;popup('パーフェクト!','#ffb800');burst(fp.x,fp.y);}
-    else  {cnt.o++;popup('ナイス!','#3ec1ff');}
-    mood={kind:'happy',until:now+0.5};
+function finish(tg,res,now){
+  tg.state='done';tg.res=res;tg.score=SCORE[res];tg.finAt=now;
+  if(res==='miss'){missSnd(now);mood={kind:'sad',until:now+0.6};return;}
+  if(res==='barely'){barelySnd(now);mood={kind:'sweat',until:now+0.5};return;}
+  if(tg.type!=='avoid')tapHitSnd(tg.data.snd,now,res==='just');
+  mood={kind:'happy',until:now+0.45};
+  if(res==='just'){const p=fxPoint(now);burst(p.x,p.y);}
+}
+function press(now){
+  swingT=now;pointerHeld=true;
+  const L=lat();
+  let best=null,bd=1e9;
+  for(const tg of targets){
+    if(tg.state!=='pending')continue;
+    const d=now-(tg.t+L);
+    if(Math.abs(d)<Math.abs(bd)){bd=d;best=tg;}
   }
+  const res=best?grade(bd):null;
+  if(best&&res){
+    best.hitAt=now;
+    if(best.type==='avoid'){best.exploded=true;explodeSnd(now);finish(best,'miss',now);return;}
+    if(best.type==='hold'){
+      best.state='held';best.pressRes=res;heldT=best;
+      if(best.data.f)startVoice(best.data.f);
+      if(best.data.rocket)DRUM.t(now);
+      return;
+    }
+    finish(best,res,now);
+    return;
+  }
+  // 的のないところで押した(罰はなし。キャラが空ぶりするだけ)
+  const sc=sceneAt(now);
+  if(sc==='chorus')startVoice(chordFreqs(now)[1]);
+  else whiffSnd(now);
 }
-function dodge(n,now){ // ボムをよけた
-  n.state='done';n.result='perfect';n.hitAt=n.time;n.finAt=now;
-  cnt.p++;combo++;maxCombo=Math.max(combo,maxCombo);
-  popup('よけた!','#57cc99');mood={kind:'happy',until:now+0.3};
+function release(now){
+  pointerHeld=false;stopVoice();
+  if(!heldT)return;
+  const tg=heldT;heldT=null;
+  const d=now-(tg.tEnd+lat()),r=grade(d,1.6);
+  tg.relD=d;
+  finish(tg,r?worse(tg.pressRes,r):'miss',now);
 }
-function finishHold(now,released){
-  const n=heldNote;heldNote=null;
-  const adj=latency();
-  let res=n.provisional,txt=null;
-  const d=(released?now:n.relTime+adj+0.5)-(n.relTime+adj);
-  if(Math.abs(d)<=OK_WIN){}
-  else if(Math.abs(d)<=REL_OK){if(res==='perfect')res='ok';}
-  else{res='miss';txt=d<0?(n.kind==='rocket'?'はやい!':'みじかい!'):'ながい!';}
-  if(res!=='miss')tapHitSnd(n.kind==='rocket'?'rocket':'chorus',now,res==='perfect');
-  applyResult(n,res,now,txt);
-}
-function update(){
-  if(state!=='playing')return;
-  const now=ac.currentTime,adj=latency();
-  for(const n of notes){
-    if(n.state!=='pending')continue;
-    const deadline=(n.kind==='rocket')?n.relTime:n.time;
-    if(now>deadline+adj+OK_WIN){
-      if(n.kind==='bomb')dodge(n,now);
-      else{n.hitAt=n.time;applyResult(n,'miss',now,n.kind==='rocket'?'おしてない!':null);}
+function judgeTick(now){
+  const L=lat();
+  for(const tg of targets){
+    if(tg.state==='pending'&&now>tg.t+L+BARELY){
+      if(tg.type==='avoid'){tg.hitAt=tg.t;finish(tg,'just',now);}
+      else{tg.hitAt=tg.t;finish(tg,'miss',now);}
     }
   }
-  if(heldNote&&now>heldNote.relTime+adj+0.5)finishHold(now,false);
-  if(now>songEnd+0.8){
-    if(heldNote)finishHold(now,false);
-    stopVoice();stopBgm();
-    const r=(cnt.p*2+cnt.o)/(notes.length*2);
-    rating=r>=0.8?2:r>=0.5?1:0;
-    jingle(rating);state='result';
-  }
+  if(heldT&&now>heldT.tEnd+L+BARELY*1.6){const tg=heldT;heldT=null;stopVoice();tg.relD=1;finish(tg,'miss',now);}
 }
-function popup(txt,col){popups.push({txt,col,t:ac.currentTime});}
+// 自動プレイ(確認用: アドレスの最後に #auto)
+const AUTO=/auto/.test(location.hash);
+function autoTick(now){
+  const L=lat();
+  if(heldT&&now>=heldT.tEnd+L)release(now);
+  for(const tg of targets)if(tg.state==='pending'&&tg.type!=='avoid'&&now>=tg.t+L){press(now);if(tg.type!=='hold')pointerHeld=false;break;}
+}
+
+// ---------- 結果 ----------
+const RATING_NAME=['もういっかい','まずまず','バッチリ!'];
+const RATING_COL=[PAL.gray,PAL.teal,PAL.mustard];
+function makeResult(){
+  const ts=targets.filter(t=>t.rep==null);
+  const total=ts.reduce((s,t)=>s+t.score,0)/Math.max(1,ts.length);
+  const score=Math.round(total*100);
+  const rating=score>=85?2:score>=60?1:0;
+  const by={};
+  for(const t of ts){(by[t.tag]=by[t.tag]||{s:0,n:0});by[t.tag].s+=t.score;by[t.tag].n++;}
+  const arr=Object.entries(by).map(([tag,v])=>({tag,acc:v.s/v.n}));
+  const good=arr.filter(a=>a.acc>=0.88).sort((a,b)=>b.acc-a.acc);
+  const bad=arr.filter(a=>a.acc<0.72).sort((a,b)=>a.acc-b.acc);
+  const lines=[];
+  if(!bad.length&&good.length===arr.length)lines.push('ぜんぶ ばっちり リズムに のれてた!');
+  else{
+    if(good[0])lines.push(good[0].tag+'は よかった!');
+    if(bad[0])lines.push(bad[0].tag+'が もうすこし…');
+    if(!lines.length)lines.push('もうすこし リズムに のってみよう');
+  }
+  const nomiss=ts.every(t=>t.res!=='miss');
+  return {score,rating,lines,nomiss};
+}
+function endPlay(now){
+  stopVoice();stopBgm();
+  result=makeResult();
+  const p=progress[cur]||{};
+  const before=GAME_ORDER.filter(isUnlocked);
+  p.best=Math.max(p.best==null?-1:p.best,result.rating);p.plays=(p.plays||0)+1;
+  progress[cur]=p;saveProgress();
+  newUnlock=GAME_ORDER.find(id=>isUnlocked(id)&&!before.includes(id))||null;
+  state='result';stateT=now;result.sounded=0;
+}
+
+// ================= 描画の部品 =================
+const PITCH={x:112,foot:772},BATTER={x:420,foot:780};
+const HAND={x:168,y:660},CONTACT={x:322,y:672};
+const LEFT={x:130,foot:792},RIGHT={x:405,foot:792};
+const BEAR={x:270,foot:830};
+const RPAD={x:150,foot:806},USU={x:262,foot:852};
+const lerp=(a,b,u)=>a+(b-a)*u;
+function rr(x,y,w,h,r){g.beginPath();g.moveTo(x+r,y);g.arcTo(x+w,y,x+w,y+h,r);g.arcTo(x+w,y+h,x,y+h,r);g.arcTo(x,y+h,x,y,r);g.arcTo(x,y,x+w,y,r);g.closePath();}
+function star(x,y,r,rot,col){
+  g.save();g.translate(x,y);g.rotate(rot);g.fillStyle=col;g.beginPath();
+  for(let i=0;i<10;i++){const a=-Math.PI/2+i*Math.PI/5,rr2=i%2?r*0.45:r;g.lineTo(Math.cos(a)*rr2,Math.sin(a)*rr2);}
+  g.closePath();g.fill();g.restore();
+}
+function outlText(txt,x,y,size,col,ow){
+  g.font='bold '+size+'px '+FONT;g.textAlign='center';g.textBaseline='middle';
+  g.lineJoin='round';g.lineWidth=ow||size/6;g.strokeStyle=col===INK?PAL.cream:INK;
+  g.strokeText(txt,x,y);g.fillStyle=col;g.fillText(txt,x,y);
+}
+function card(x,y,w,h,r,fill,lw){
+  g.fillStyle=INK;rr(x+4,y+5,w,h,r);g.fill();
+  g.fillStyle=fill;rr(x,y,w,h,r);g.fill();
+  g.strokeStyle=INK;g.lineWidth=lw||4;g.stroke();
+}
+function button(b,label,fill,size,txtCol){
+  card(b.x,b.y,b.w,b.h,Math.min(22,b.h/2),fill,3);
+  g.font='bold '+(size||22)+'px '+FONT;g.fillStyle=txtCol||PAL.cream;g.textAlign='center';g.textBaseline='middle';
+  g.fillText(label,b.x+b.w/2,b.y+b.h/2+1);
+}
+const inRect=(x,y,r)=>x>=r.x&&x<=r.x+r.w&&y>=r.y&&y<=r.y+r.h;
+
+// ---------- 絵の素材 ----------
+const BG_OF={title:'bg_title',batter:'bg_batter',clap:'bg_clap',chorus:'bg_chorus',star:'bg_star',frog:'bg_frog',count:'bg_count',rocket:'bg_rocket',mochi:'bg_mochi'};
+const ART_NAMES=[...new Set(Object.values(BG_OF))].concat([
+  'pt_idle','pt_windup','pt_throw','ball','bomb','bt_ready','bt_swing','bt_happy','bt_sad',
+  'fl_idle','fl_clap','pg_idle','pg_clap','pg_happy','pg_sad','bd_idle','bd_sing','pb_idle','pb_sing','pb_happy','pb_sad',
+  'br_idle','br_happy','br_sad','fs_idle','fs_jump','fp_idle','fp_jump','fp_happy','fp_sad',
+  'tn_idle','tn_call','fx_ready','fx_hit','fx_happy','fx_sad','ml_idle','ml_press','ml_happy','ml_sad',
+  'rk_idle','rk_knead','rp_up','rp_down','rp_happy','rp_sad','rocket','pad','usu','mochi','star','lilypad']);
+const ART={};
+for(const n of ART_NAMES){const im=new Image();im.src='art/'+n+(n.startsWith('bg_')?'.jpg':'.png');ART[n]=im;}
+const ANCH=Object.assign({},window.ART_ANCHOR,{rp_down:0.58});
+const artOK=n=>ART[n]&&ART[n].complete&&ART[n].naturalWidth>0;
+function spr(n,x,y,w,ax,ay){
+  if(!artOK(n))return;
+  const im=ART[n],h=w*im.naturalHeight/im.naturalWidth;
+  ax=ax==null?0.5:ax;ay=ay==null?0.5:ay;
+  g.drawImage(im,x-w*ax,y-h*ay,w,h);
+}
+function shadow(x,y,rx){g.fillStyle='rgba(43,45,66,.25)';g.beginPath();g.ellipse(x,y,rx,rx*0.22,0,0,7);g.fill();}
+const CHAR={pt:{ref:'pt_idle',h:170},bt:{ref:'bt_ready',h:200},fl:{ref:'fl_idle',h:250},pg:{ref:'pg_idle',h:178},
+  bd:{ref:'bd_idle',h:128},pb:{ref:'pb_idle',h:134},br:{ref:'br_idle',h:280},fs:{ref:'fs_idle',h:165},fp:{ref:'fp_idle',h:128},
+  tn:{ref:'tn_idle',h:190},fx:{ref:'fx_ready',h:230},ml:{ref:'ml_idle',h:190},rk:{ref:'rk_idle',h:160},rp:{ref:'rp_up',h:225}};
+function pose(n,x,footY,bob,opt){
+  opt=opt||{};
+  const c=CHAR[n.split('_')[0]];
+  if(!c||!artOK(n)||!artOK(c.ref))return;
+  const k=c.h/ART[c.ref].naturalHeight*(opt.k||1),im=ART[n],w=im.naturalWidth*k,h=im.naturalHeight*k;
+  const ax=ANCH[n]!=null?ANCH[n]:0.5,lift=opt.lift||0;
+  if(!opt.noShadow)shadow(x,footY-2,Math.min(ART[c.ref].naturalWidth*k*0.4,c.h*0.3)*(lift?Math.max(0.55,1-lift/160):1));
+  g.save();g.translate(x,footY-lift);
+  g.scale(1+bob*0.05,1-bob*0.06);
+  g.drawImage(im,-w*ax,-h+3*k,w,h);
+  g.restore();
+}
+function moodPose(p,now,base){
+  const k=now<mood.until?mood.kind:null;
+  return (k==='happy'||k==='sad')&&artOK(p+'_'+k)?p+'_'+k:p+'_'+base;
+}
+// ギリギリのときの汗
+function sweat(x,y,now){
+  if(!(now<mood.until&&mood.kind==='sweat'))return;
+  const u=1-(mood.until-now)/0.5;
+  g.save();g.translate(x+u*8,y+u*14);g.globalAlpha=1-u*0.6;
+  g.fillStyle='#bfe6ff';g.strokeStyle=INK;g.lineWidth=3;
+  g.beginPath();g.moveTo(0,-14);g.quadraticCurveTo(10,0,0,8);g.quadraticCurveTo(-10,0,0,-14);g.fill();g.stroke();
+  g.restore();
+}
+const WIRE_Y0=622,WIRE_SAG=70;
+function wireY(x){const t=(x+10)/(W+20);return WIRE_Y0+2*WIRE_SAG*t*(1-t);}
+function drawWire(){
+  g.strokeStyle=INK;g.lineWidth=4;
+  for(const dy of [0,52]){g.beginPath();g.moveTo(-10,WIRE_Y0+dy);g.quadraticCurveTo(W/2,WIRE_Y0+dy+WIRE_SAG,W+10,WIRE_Y0+dy);g.stroke();}
+}
+function drawBG(now,pulse,scene){
+  const n=BG_OF[scene]||'bg_title';
+  if(artOK(n))g.drawImage(ART[n],0,0,W,H);else{g.fillStyle=PAL.cream;g.fillRect(0,0,W,H);}
+  if(pulse>0){g.fillStyle='rgba(255,244,220,'+(pulse*0.06)+')';g.fillRect(0,0,W,H);}
+  if(scene==='chorus')drawWire();
+  if(scene==='frog'){spr('lilypad',LEFT.x,LEFT.foot+6,250,0.5,0.62);spr('lilypad',RIGHT.x,RIGHT.foot+6,200,0.5,0.62);}
+}
+function singNotes(x,y,now){
+  for(let i=0;i<2;i++){
+    const ph=((now*1.4+i*0.5)%1);
+    g.globalAlpha=1-ph;outlText('♪',x+(i?18:-6),y-ph*46,26+i*4,i?PAL.pink:PAL.teal,5);
+  }
+  g.globalAlpha=1;
+}
+function bubble(x,y,txt,col){
+  g.font='bold 26px '+FONT;
+  const w=g.measureText(txt).width+40;
+  g.fillStyle=INK;rr(x-w/2+3,y-22,w,52,18);g.fill();
+  g.fillStyle=PAL.cream;g.strokeStyle=INK;g.lineWidth=4;
+  rr(x-w/2,y-26,w,52,18);g.fill();g.stroke();
+  g.beginPath();g.moveTo(x-22,y+24);g.lineTo(x-30,y+44);g.lineTo(x-4,y+24);g.closePath();g.fill();
+  g.beginPath();g.moveTo(x-22,y+25);g.lineTo(x-30,y+44);g.lineTo(x-4,y+25);g.stroke();
+  g.fillRect(x-24,y+19,22,7);
+  g.fillStyle=col||INK;g.textAlign='center';g.textBaseline='middle';g.fillText(txt,x,y+2);
+}
+function cueNear(kinds,now,from,to){
+  for(const c of cues){if(kinds.includes(c.kind)){const d=now-c.time;if(d>=from&&d<to)return c;}}
+  return null;
+}
 function burst(x,y){
   for(let i=0;i<8;i++){
     const a=Math.random()*6.283,sp=120+Math.random()*160;
@@ -506,78 +925,353 @@ function burst(x,y){
   }
 }
 
-// ================= 入力 =================
-let BTN={games:[],minus:{x:44,y:868,w:64,h:46},plus:{x:188,y:868,w:64,h:46},auto:{x:272,y:868,w:232,h:46}};
-GAME_ORDER.forEach((id,i)=>{
-  BTN.games.push({id,x:22+(i%2)*253,y:318+Math.floor(i/2)*100,w:243,h:88});
-});
-const inRect=(x,y,r)=>x>=r.x&&x<=r.x+r.w&&y>=r.y&&y<=r.y+r.h;
-
-cv.addEventListener('pointerdown',e=>{
-  e.preventDefault();
-  const rc=cv.getBoundingClientRect();
-  const x=(e.clientX-rc.left)/rc.width*W,y=(e.clientY-rc.top)/rc.height*H;
-  initAudio();if(ac.state==='suspended')ac.resume();
-  if(state==='title'){
-    if(inRect(x,y,BTN.minus)){calib=Math.max(-300,calib-10);localStorage.setItem('sb_calib',calib);menuSnd(ac.currentTime,700);return;}
-    if(inRect(x,y,BTN.plus)) {calib=Math.min( 300,calib+10);localStorage.setItem('sb_calib',calib);menuSnd(ac.currentTime,900);return;}
-    if(inRect(x,y,BTN.auto)){menuSnd(ac.currentTime,1100);startCalib();return;}
-    for(const b of BTN.games)if(inRect(x,y,b)){menuSnd(ac.currentTime,1100);startGame(b.id);return;}
-    return;
-  }
-  if(state==='calib'){calibTap(ac.currentTime);return;}
-  if(state==='result'){state='title';return;}
-  // ---- プレイ中 ----
-  const now=ac.currentTime,adj=latency();
-  swingT=now;pointerHeld=true;
-  const input=GAMES[game].input;
-  if(input==='rocket'){
-    if(heldNote)return;
-    const n=notes.find(n=>n.state==='pending'&&now>=n.time+adj-0.1&&now<n.relTime+adj-0.12);
-    if(n){n.state='held';n.provisional='perfect';n.hitAt=now;heldNote=n;kneadSnd(now);}
-    else{buzzSnd(now);popup('いまじゃない!','#8d99ae');}
-    return;
-  }
-  if(input==='hold'){
-    if(heldNote)finishHold(now,true); // 多重タッチ対策
-    startVoice();
-  }
-  let best=null,bd=1e9;
-  for(const n of notes){
-    if(n.state!=='pending')continue;
-    const d=now-(n.time+adj);
-    if(Math.abs(d)<Math.abs(bd)){bd=d;best=n;}
-  }
-  if(best&&best.kind==='bomb'&&bd>-EAT_WIN&&bd<=OK_WIN){ // ボムをたたいた!
-    best.hitAt=now;best.exploded=true;
-    explodeSnd(now);
-    applyResult(best,'miss',now,'ボムだよ!');
-  }else if(best&&Math.abs(bd)<=OK_WIN){
-    const pf=Math.abs(bd)<=P_WIN;
-    best.hitAt=now;
-    if(input==='hold'){
-      best.state='held';best.provisional=pf?'perfect':'ok';heldNote=best;
-    }else{
-      tapHitSnd(best.kind,now,pf);
-      applyResult(best,pf?'perfect':'ok',now);
+// ================= シーン =================
+// ---- スターバッター / スリルバッター ----
+function ballPos(u,arc){return {x:lerp(HAND.x,CONTACT.x,u),y:lerp(HAND.y,CONTACT.y,u)-arc*Math.sin(Math.PI*Math.min(Math.max(u,0),1))};}
+function drawBallSpr(kind,x,y,rot,now){
+  g.save();g.translate(x,y);
+  if(kind==='bomb'){g.rotate(Math.sin(now*12)*0.12);spr('bomb',0,0,46,0.45,0.62);}
+  else{g.rotate(rot);spr('ball',0,0,35);}
+  g.restore();
+}
+function sceneBatter(now,bob){
+  let p='pt_idle';
+  const c=cueNear(['throw','throwfast','throwslow','bombthrow','bombfast'],now,-0.3,0.24);
+  if(c)p=now<c.time?'pt_windup':'pt_throw';
+  pose(p,PITCH.x,PITCH.foot,bob);
+  const dt=now-swingT;
+  pose(dt>=0&&dt<0.25?'bt_swing':moodPose('bt',now,'ready'),BATTER.x,BATTER.foot,bob);
+  sweat(BATTER.x-40,BATTER.foot-200,now);
+  for(const tg of targets){
+    if(!tg.data.ball)continue;
+    const fl=tg.data.flight*BEAT,st=tg.t-fl,kind=tg.data.ball;
+    if(tg.state==='pending'){
+      const u=(now-st)/fl;if(u<0||u>1.3)continue;
+      const q=ballPos(u,tg.data.arc);drawBallSpr(kind,q.x,q.y,u*9,now);
+      continue;
     }
-  }else if(best&&bd>-EAT_WIN&&bd<0){
-    best.hitAt=best.time;
-    whiffSnd(now);
-    applyResult(best,'miss',now,'はやい!');
-  }else if(input!=='hold'){buzzSnd(now);popup('いまじゃない!','#8d99ae');}
-},{passive:false});
+    const dt=now-tg.finAt;if(dt<0||dt>0.9)continue;
+    if(tg.exploded){
+      if(dt>0.5)continue;
+      g.globalAlpha=1-dt/0.5;g.strokeStyle=PAL.red;g.lineWidth=10;
+      g.beginPath();g.arc(CONTACT.x,CONTACT.y-14,20+dt*190,0,7);g.stroke();
+      for(let i=0;i<6;i++)star(CONTACT.x+Math.cos(i*1.05)*dt*160,CONTACT.y-14+Math.sin(i*1.05)*dt*160,12,dt*8,i%2?PAL.mustard:PAL.gray);
+      g.globalAlpha=1;
+    }else if(tg.type==='avoid'||tg.res==='miss'){ // 見送り
+      const u=1+(now-tg.t)/fl;if(u>1.6)continue;
+      const q=ballPos(u,0);drawBallSpr(kind,q.x+(u-1)*120,q.y+(u-1)*(u-1)*500,u*9,now);
+    }else if(tg.res==='barely'){ // ボテボテ
+      const x=CONTACT.x-260*dt,y=CONTACT.y+40-Math.abs(Math.sin(dt*9))*60*(1-dt);
+      drawBallSpr(kind,x,y,-dt*10,now);
+    }else{
+      const sp=tg.res==='just'?1.3:1;
+      const x=CONTACT.x-640*dt*sp,y=CONTACT.y-600*dt*sp+340*dt*dt;
+      drawBallSpr(kind,x,y,-dt*14,now);
+      if(tg.res==='just'&&dt<0.6){g.strokeStyle='rgba(255,244,220,.85)';g.lineWidth=4;g.beginPath();g.moveTo(x+30,y+22);g.lineTo(x+80,y+52);g.stroke();}
+    }
+  }
+}
+// ---- まねっこクラップ ----
+function sceneClap(now,bob){
+  const c=cueNear(['clap'],now,-0.05,0.15);
+  pose(c?'fl_clap':'fl_idle',LEFT.x,LEFT.foot,bob);
+  const c2=cueNear(['clap'],now,0,0.3);
+  if(c2){const d=now-c2.time;g.strokeStyle='rgba(232,177,58,'+(1-d/0.3)+')';g.lineWidth=5;g.beginPath();g.arc(LEFT.x+8,LEFT.foot-232,16+d*150,0,7);g.stroke();}
+  const dt=now-swingT;
+  pose(dt>=0&&dt<0.18?'pg_clap':moodPose('pg',now,'idle'),RIGHT.x,RIGHT.foot,bob);
+  sweat(RIGHT.x+50,RIGHT.foot-170,now);
+}
+// ---- ものまねコーラス ----
+function sceneChorus(now,bob){
+  let singing=false;
+  for(const c of cues)if(c.kind==='sing'&&now>=c.time&&now<c.time+c.data.len*BEAT){singing=true;break;}
+  for(const [x,k] of [[74,0.88],[192,1]]){
+    pose(singing?'bd_sing':'bd_idle',x,wireY(x)+6,bob*0.8,{k,noShadow:true});
+    if(singing)singNotes(x+44,wireY(x)-100*k,now);
+  }
+  const x=RIGHT.x+14,held=pointerHeld&&(state==='play'||state==='practice');
+  pose(held?'pb_sing':moodPose('pb',now,'idle'),x,wireY(x)+6,bob,{noShadow:true});
+  if(held)singNotes(x-50,wireY(x)-110,now);
+  sweat(x+40,wireY(x)-110,now);
+}
+// ---- ほしキャッチ ----
+function basketY(){return BEAR.foot-CHAR.br.h+52;}
+function sceneStar(now,bob){
+  const by=basketY();
+  for(const tg of targets){
+    if(!tg.data.star)continue;
+    const fl=tg.data.flight*BEAT,st=tg.t-fl;
+    const x0=BEAR.x+(tg.data.shoot?260:(tg.data.dx-0.5)*160),y0=tg.data.shoot?60:-60;
+    if(tg.state==='pending'){
+      const u=(now-st)/fl;if(u<0||u>1.3)continue;
+      const x=lerp(x0,BEAR.x,u),y=lerp(y0,by,u);
+      if(tg.data.shoot){g.strokeStyle='rgba(255,236,150,.7)';g.lineWidth=6;g.beginPath();g.moveTo(x,y);g.lineTo(x+60,y-40);g.stroke();}
+      g.save();g.translate(x,y);g.rotate(now*3+tg.t);spr('star',0,0,58);g.restore();
+    }else if(tg.res==='miss'){
+      const dt=now-tg.finAt;if(dt>0.6)continue;
+      g.globalAlpha=1-dt/0.6;g.save();g.translate(BEAR.x+90,by+dt*500);g.rotate(dt*5);spr('star',0,0,50);g.restore();g.globalAlpha=1;
+    }
+  }
+  pose(moodPose('br',now,'idle'),BEAR.x,BEAR.foot,bob);
+  sweat(BEAR.x+70,by+60,now);
+}
+// ---- ぴょんぴょんガエル ----
+function hopLift(t0,now,h){const d=now-t0,dur=Math.min(0.36,BEAT*0.8);return d>=0&&d<dur?Math.sin(Math.PI*d/dur)*h:0;}
+function sceneFrog(now,bob){
+  let lift=0;
+  for(const tg of targets)if(tg.data.frog)lift=Math.max(lift,hopLift(tg.t,now,46));
+  const cr=cueNear(['croak'],now,0,0.18);
+  pose(lift>8?'fs_jump':'fs_idle',LEFT.x,LEFT.foot,cr?Math.max(bob,0.9):bob*0.8,{lift});
+  if(cr)bubble(LEFT.x+70,LEFT.foot-250,'ケロ!',PAL.teal);
+  const hy=hopLift(swingT,now,70);
+  pose(hy>8?'fp_jump':moodPose('fp',now,'idle'),RIGHT.x,RIGHT.foot,bob,{lift:hy});
+  sweat(RIGHT.x+50,RIGHT.foot-140-hy,now);
+}
+// ---- かぞえてドン! ----
+function sceneCount(now,bob){
+  const c=cueNear(['count'],now,0,0.4);
+  pose(c&&now-c.time<0.28?'tn_call':'tn_idle',LEFT.x,LEFT.foot,bob);
+  if(c)bubble(LEFT.x+70,LEFT.foot-322,c.data.label,INK);
+  const dt=now-swingT;
+  pose(dt>=0&&dt<0.16?'fx_hit':moodPose('fx',now,'ready'),RIGHT.x,RIGHT.foot+8,bob);
+  sweat(RIGHT.x+60,RIGHT.foot-200,now);
+}
+// ---- ロケットはっしゃ ----
+function sceneRocket(now,bob){
+  g.strokeStyle=INK;g.lineWidth=4;
+  g.beginPath();g.moveTo(RPAD.x+70,RPAD.foot-8);g.quadraticCurveTo((RPAD.x+RIGHT.x)/2,RPAD.foot+30,RIGHT.x-70,RIGHT.foot-14);g.stroke();
+  spr('pad',RPAD.x,RPAD.foot,190,0.5,1);
+  // いま飛んでいる/失敗したロケット
+  let fly=null;
+  for(const tg of targets)if(tg.data.rocket&&tg.state==='done'&&now-tg.finAt<1.4)fly=tg;
+  const holding=targets.some(t=>t.data.rocket&&t.state==='held');
+  const rx0=RPAD.x-14,base=RPAD.foot-30;
+  const drawRocket=(x,y,flame,shake)=>{
+    const rx=x+(shake?Math.sin(now*60)*2.5:0);
+    if(flame>0){
+      const fl=26+Math.sin(now*50)*7+flame*34,fy=y-8;
+      g.fillStyle=PAL.red;g.strokeStyle=INK;g.lineWidth=3;
+      g.beginPath();g.moveTo(rx-20,fy);g.quadraticCurveTo(rx-10,fy+fl*0.6,rx,fy+fl);g.quadraticCurveTo(rx+10,fy+fl*0.6,rx+20,fy);g.closePath();g.fill();g.stroke();
+      g.fillStyle=PAL.mustard;g.beginPath();g.moveTo(rx-10,fy);g.quadraticCurveTo(rx-5,fy+fl*0.4,rx,fy+fl*0.62);g.quadraticCurveTo(rx+5,fy+fl*0.4,rx+10,fy);g.closePath();g.fill();
+    }
+    spr('rocket',rx,y,104,0.5,1);
+  };
+  let showIdle=true;
+  if(fly){
+    const dt=now-fly.finAt;
+    if(fly.res!=='miss'){
+      const sp=fly.res==='just'?1800:fly.res==='good'?1500:700;
+      drawRocket(rx0+(fly.res==='barely'?dt*60:0),base-dt*dt*sp,1,false);
+      showIdle=dt>0.55;
+    }else{
+      g.fillStyle='rgba(200,196,190,'+(1-dt/1.4)+')';
+      for(let i=0;i<3;i++){g.beginPath();g.arc(RPAD.x-34+i*24,RPAD.foot-40-dt*50-i*10,16+dt*12,0,7);g.fill();}
+      drawRocket(rx0,base,0,false);showIdle=false;
+    }
+  }
+  if(showIdle)drawRocket(rx0,base,holding?0.4:0,holding);
+  const c=cueNear(['rtick','ready'],now,0,0.4);
+  if(c)outlText(c.kind==='ready'?'よーい':c.data.label,270,300,c.kind==='ready'?60:104,PAL.red,14);
+  const held=pointerHeld&&(state==='play'||state==='practice');
+  pose(held?'ml_press':moodPose('ml',now,'idle'),RIGHT.x+10,RIGHT.foot+8,bob);
+  sweat(RIGHT.x+70,RIGHT.foot-180,now);
+}
+// ---- もちつきうさぎ ----
+function sceneMochi(now,bob){
+  pose(cueNear(['knead'],now,-0.05,0.3)?'rk_knead':'rk_idle',USU.x-150,USU.foot-44,bob);
+  let squish=0;
+  for(const tg of targets){
+    if(!tg.data.mochi||tg.state!=='done'||tg.res==='miss')continue;
+    const dt=now-tg.finAt;if(dt>=0&&dt<0.2){squish=1-dt/0.2;break;}
+  }
+  shadow(USU.x,USU.foot-2,66);
+  spr('usu',USU.x,USU.foot,122,0.5,1);
+  g.save();g.translate(USU.x,USU.foot-124);g.scale(1+squish*0.3,1-squish*0.45);spr('mochi',0,0,98,0.5,0.8);g.restore();
+  const dt=now-swingT;
+  pose(dt>=0&&dt<0.2?'rp_down':moodPose('rp',now,'up'),USU.x+90,USU.foot-108,bob);
+  sweat(USU.x+150,USU.foot-300,now);
+}
+const SCENES={batter:sceneBatter,clap:sceneClap,chorus:sceneChorus,star:sceneStar,frog:sceneFrog,count:sceneCount,rocket:sceneRocket,mochi:sceneMochi};
+
+// ================= 画面 =================
+function beatBob(now){
+  if(state==='play'||state==='practice'){const ph=(((now-T0)/BEAT)%1+1)%1;return now<T0?0:Math.max(0,1-ph*3.5);}
+  return Math.max(0,1-((now%0.5)/0.5)*3.5)*0.6;
+}
+function drawParts(now){
+  parts=parts.filter(p=>now-p.t<p.life);
+  for(const p of parts){
+    const dt=now-p.t;g.globalAlpha=1-dt/p.life;
+    g.save();g.translate(p.x+p.vx*dt,p.y+p.vy*dt+300*dt*dt);g.rotate(dt*6);spr('star',0,0,26);g.restore();
+  }
+  g.globalAlpha=1;
+}
+// ---- タイトル ----
+const TBTN={start:{x:W/2-140,y:560,w:280,h:84},minus:{x:44,y:868,w:64,h:46},plus:{x:188,y:868,w:64,h:46},auto:{x:272,y:868,w:232,h:46}};
+function drawLogo(now,bob,y){
+  const txt='リズムスターズ',cols=[PAL.red,PAL.mustard,PAL.teal,PAL.pink];
+  g.font='bold 64px '+FONT;g.textBaseline='middle';g.textAlign='center';g.lineJoin='round';
+  const ws=[...txt].map(ch=>g.measureText(ch).width),tw=ws.reduce((a,b)=>a+b,0);
+  let x=W/2-tw/2;
+  [...txt].forEach((ch,i)=>{
+    const cx=x+ws[i]/2,cy=y+Math.sin(now*4-i*0.7)*6-(i%2?0:bob*6);
+    g.save();g.translate(cx,cy);g.rotate((i%2?1:-1)*0.06);
+    g.fillStyle=INK;g.fillText(ch,4,6);
+    g.lineWidth=13;g.strokeStyle=INK;g.strokeText(ch,0,0);
+    g.fillStyle=cols[i%4];g.fillText(ch,0,0);
+    g.restore();x+=ws[i];
+  });
+}
+function drawTitle(now){
+  const bob=beatBob(now);
+  drawBG(now,0,'title');
+  drawLogo(now,bob,230);
+  const rw=300,ry=286;
+  card(W/2-rw/2,ry,rw,44,10,PAL.teal,4);
+  g.font='bold 22px '+FONT;g.fillStyle=PAL.cream;g.textAlign='center';g.textBaseline='middle';g.fillText('リズム天国風ミニゲーム集',W/2,ry+23);
+  // キャラのならび
+  const row=['pg_idle','pb_idle','fp_idle','br_idle','fx_ready'];
+  row.forEach((n,i)=>{const im=ART[n];if(!artOK(n))return;const k=96/im.naturalHeight;spr(n,70+i*100,470+Math.sin(now*5+i)*4-(i%2?bob*6:0),im.naturalWidth*k,0.5,1);});
+  const s=1+Math.sin(now*4)*0.03;
+  g.save();g.translate(W/2,TBTN.start.y+TBTN.start.h/2);g.scale(s,s);g.translate(-W/2,-(TBTN.start.y+TBTN.start.h/2));
+  button(TBTN.start,'スタート',PAL.red,36);g.restore();
+  card(28,820,W-56,112,22,PAL.cream,4);
+  g.font='bold 19px '+FONT;g.fillStyle=INK;g.textAlign='center';g.textBaseline='middle';
+  g.fillText('判定調整(音とズレを感じたら)',W/2,846);
+  button(TBTN.minus,'−10',PAL.teal,22);button(TBTN.plus,'+10',PAL.teal,22);
+  g.font='bold 26px '+FONT;g.fillStyle=INK;g.textAlign='center';
+  g.fillText((calib>0?'+':'')+calib+'ms',(TBTN.minus.x+TBTN.minus.w+TBTN.plus.x)/2,TBTN.minus.y+TBTN.minus.h/2+1);
+  button(TBTN.auto,'タップで自動調整',PAL.mustard,20);
+}
+// ---- ゲームをえらぶ ----
+const GAME_ICON={batter:'bt_ready',clap:'pg_idle',chorus:'pb_idle',star:'br_idle',frog:'fp_idle',count:'fx_ready',rocket:'ml_idle',mochi:'rp_up',bomb:'bomb',remix:'star'};
+const BTN_COL=[PAL.sky,PAL.pink,PAL.teal,PAL.mustard,PAL.teal,PAL.red,PAL.mustard,PAL.pink,PAL.gray,PAL.red];
+const MAP_BTN=GAME_ORDER.map((id,i)=>({id,x:22+(i%2)*253,y:200+Math.floor(i/2)*112,w:243,h:96}));
+const BACK_BTN={x:20,y:870,w:150,h:56};
+function drawMap(now){
+  const bob=beatBob(now);
+  drawBG(now,0,'title');
+  card(70,70,W-140,80,24,PAL.cream);
+  outlText('ゲームをえらんでね',W/2,111,32,INK,6);
+  MAP_BTN.forEach((b,i)=>{
+    const def=GAME_DEFS[b.id],open=isUnlocked(b.id),p=progress[b.id]||{};
+    card(b.x,b.y,b.w,b.h,20,b.id==='remix'?PAL.mustard:PAL.cream);
+    const cx=b.x+48,cy=b.y+b.h/2;
+    g.fillStyle=open?BTN_COL[i]:'#c9c4bb';g.beginPath();g.arc(cx,cy,34,0,7);g.fill();g.strokeStyle=INK;g.lineWidth=3;g.stroke();
+    const icon=GAME_ICON[b.id];
+    if(open&&artOK(icon)){const im=ART[icon],k=Math.min(60/im.naturalWidth,64/im.naturalHeight)*(1+(i%2?0:bob*0.06));spr(icon,cx,cy+2,im.naturalWidth*k);}
+    else if(!open){ // かぎ
+      g.fillStyle=INK;rr(cx-14,cy-4,28,22,5);g.fill();g.strokeStyle=INK;g.lineWidth=5;g.beginPath();g.arc(cx,cy-6,9,Math.PI,0);g.stroke();
+    }
+    g.font='bold 19px '+FONT;g.textAlign='left';g.textBaseline='middle';g.fillStyle=open?INK:'#8a8578';
+    g.fillText(open?def.title:'？？？',b.x+90,cy-(p.best!=null?11:0));
+    if(p.best!=null){
+      g.font='bold 15px '+FONT;g.fillStyle=RATING_COL[p.best]===PAL.mustard?'#c48a0c':RATING_COL[p.best];
+      g.fillText(RATING_NAME[p.best],b.x+90,cy+15);
+    }
+    if(p.best===2)star(b.x+b.w-24,b.y+22,13,0,PAL.mustard);
+  });
+  button(BACK_BTN,'もどる',PAL.gray,22);
+  if(newUnlock&&now-stateT<3){
+    const a=Math.min(1,(3-(now-stateT))*2);g.globalAlpha=a;
+    card(60,800,W-120,56,20,PAL.teal);
+    g.font='bold 22px '+FONT;g.fillStyle=PAL.cream;g.textAlign='center';g.textBaseline='middle';
+    g.fillText('「'+GAME_DEFS[newUnlock].title+'」が あそべるよ!',W/2,829);
+    g.globalAlpha=1;
+  }
+}
+// ---- ゲームの説明 ----
+const INTRO_BTN={practice:{x:60,y:690,w:W-120,h:74},play:{x:60,y:784,w:W-120,h:62},back:{x:20,y:870,w:150,h:56}};
+function drawIntro(now){
+  const def=curDef(),bob=beatBob(now);
+  drawBG(now,0,def.scene);
+  g.fillStyle='rgba(43,45,66,.45)';g.fillRect(0,0,W,H);
+  card(40,90,W-80,560,28,PAL.cream);
+  outlText(def.title,W/2,150,44,PAL.red,10);
+  const icon=cur==='remix'?'pg_happy':GAME_ICON[cur]==='bomb'?'bt_ready':GAME_ICON[cur];
+  if(artOK(icon)){const im=ART[icon],k=230/im.naturalHeight;spr(icon,W/2,450-bob*6,im.naturalWidth*k,0.5,1);}
+  g.font='bold 22px '+FONT;g.fillStyle=INK;g.textAlign='center';g.textBaseline='middle';
+  def.desc.forEach((l,i)=>g.fillText(l,W/2,520+i*36));
+  const p=progress[cur]||{};
+  if(p.best!=null){g.font='bold 18px '+FONT;g.fillStyle=PAL.gray;g.fillText('いままでの評価: '+RATING_NAME[p.best],W/2,610);}
+  if(def.practice)button(INTRO_BTN.practice,'れんしゅうする',PAL.teal,28);
+  button(INTRO_BTN.play,def.practice?'すぐ ほんばん':'ほんばん!',def.practice?PAL.mustard:PAL.red,24);
+  button(INTRO_BTN.back,'もどる',PAL.gray,22);
+}
+// ---- 練習・本番 ----
+const SKIP_BTN={x:388,y:24,w:132,h:46};
+function drawPlay(now){
+  const sc=sceneAt(now),bob=beatBob(now);
+  drawBG(now,bob,sc);
+  SCENES[sc](now,bob);
+  drawParts(now);
+  if(state==='practice')drawPracticeUI(now);
+  else{
+    // はじめにタイトル
+    const tb=(now-T0)/BEAT;
+    if(tb<6){g.globalAlpha=Math.max(0,Math.min(1,(6-tb)/1.5));card(W/2-200,130,400,76,24,PAL.cream);outlText(curDef().title,W/2,168,36,PAL.red,8);g.globalAlpha=1;}
+    const c=cueNear(['section'],now,-0.6,1.4); // リミックスの区間の名前
+    if(c){const d=now-c.time;g.globalAlpha=Math.min(1,(1.4-d)*2,(d+0.6)*3);card(W/2-170,150,340,66,20,PAL.mustard);outlText(c.data.label,W/2,183,32,PAL.cream,8);g.globalAlpha=1;}
+  }
+}
+function drawPracticeUI(now){
+  const def=curDef(),type=def.types[def.practice[Math.min(pr.idx,def.practice.length-1)]];
+  g.font='bold 18px '+FONT;
+  card(20,24,140,46,23,PAL.teal,3);
+  g.fillStyle=PAL.cream;g.textAlign='center';g.textBaseline='middle';g.fillText('れんしゅう',90,48);
+  button(SKIP_BTN,'とばす ▶▶',PAL.gray,19);
+  let lines=type.learn,big=false;
+  if(pr.phase==='ok')lines=['OK!','つぎに いくよ'];
+  if(pr.phase==='ready'){lines=['じゅんび OK!','ほんばん いくよ!'];big=true;}
+  card(40,100,W-80,pr.phase==='reps'?120:150,24,PAL.cream);
+  lines.forEach((l,i)=>outlText(l,W/2,140+i*(pr.phase==='reps'?40:52),pr.phase==='reps'?24:(big||pr.phase==='ok'?36:28),i===0&&pr.phase!=='reps'?PAL.red:INK,5));
+  if(pr.phase==='reps'){
+    for(let i=0;i<PR_NEED;i++){g.fillStyle=i<pr.got?PAL.mustard:'#e3dccd';g.strokeStyle=INK;g.lineWidth=3;g.beginPath();g.arc(W/2-20+i*40,248,13,0,7);g.fill();g.stroke();}
+  }
+  if(pr.flash&&now-pr.flash.t<0.8){const d=now-pr.flash.t;g.globalAlpha=1-d/0.8;outlText(pr.flash.txt,W/2,330-d*30,44,pr.flash.col,9);g.globalAlpha=1;}
+}
+// ---- 結果 ----
+const RES_BTN={again:{x:40,y:850,w:220,h:66},next:{x:280,y:850,w:220,h:66}};
+function drawResult(now){
+  const def=curDef(),r=result,el=now-stateT;
+  drawBG(now,0,def.sections?'batter':def.scene);
+  g.fillStyle='rgba(43,45,66,.55)';g.fillRect(0,0,W,H);
+  card(40,80,W-80,96,26,PAL.cream);
+  outlText(def.title,W/2,114,30,INK,6);
+  g.font='bold 18px '+FONT;g.fillStyle=PAL.gray;g.textAlign='center';g.fillText('の けっか',W/2,150);
+  card(40,210,W-80,280,26,PAL.cream);
+  r.lines.forEach((l,i)=>{
+    const at=0.8+i*0.9;
+    if(el<at)return;
+    if(r.sounded<=i){r.sounded=i+1;menuSnd(ac.currentTime,700+i*150);}
+    g.font='bold 26px '+FONT;g.fillStyle=INK;g.textAlign='center';g.textBaseline='middle';
+    g.fillText(l,W/2,270+i*60);
+  });
+  const rateAt=0.8+r.lines.length*0.9+0.4;
+  if(el>=rateAt){
+    if(r.sounded<99){r.sounded=99;jingle(r.rating);}
+    const d=el-rateAt,s=d<0.25?2-d*4:1;
+    g.save();g.translate(W/2,410);g.scale(s,s);g.rotate(-0.06);
+    outlText(RATING_NAME[r.rating],0,0,r.rating===2?72:60,RATING_COL[r.rating],14);
+    g.restore();
+    if(r.nomiss){g.save();g.translate(W-110,470);g.rotate(0.2);card(-70,-24,140,48,24,PAL.red,3);outlText('ノーミス!',0,0,22,PAL.cream,4);g.restore();}
+    // キャラの反応
+    const sc=def.sections?'batter':def.scene;
+    mood={kind:r.rating>0?'happy':'sad',until:1e18};
+    const reacts={batter:'bt',clap:'pg',chorus:'pb',star:'br',frog:'fp',count:'fx',rocket:'ml',mochi:'rp'};
+    const pn=reacts[sc]+'_'+(r.rating>0?'happy':'sad');
+    if(artOK(pn)){const im=ART[pn],k=260/im.naturalHeight;spr(pn,W/2,800+Math.sin(now*6)*(r.rating===2?8:0),im.naturalWidth*k,0.5,1);}
+    if(r.rating===2)for(let i=0;i<5;i++){g.save();g.translate(80+i*95,560+Math.sin(now*3+i)*14);g.rotate(Math.sin(now*2+i)*0.3);spr('star',0,0,42);g.restore();}
+  }
+  if(el>=rateAt+0.8){button(RES_BTN.again,'もういちど',PAL.teal,24);button(RES_BTN.next,'つぎへ',PAL.red,24);}
+}
 
 // ================= 自動ずれ調整 =================
-// カウント4つのあと、12回の音に合わせてタップしてもらい、タップの遅れの真ん中の値を判定調整にする
 const CAL_BEATS=16,CAL_NEED=6;
 let calT0=0,calTaps=[],calMsg='',calEnd=0,calFlash=-9;
 function startCalib(){
-  state='calib';calT0=ac.currentTime+0.6;calTaps=[];calMsg='';calEnd=0;calFlash=-9;
-  for(let i=0;i<CAL_BEATS;i++){
-    const t=calT0+i*BEAT;
-    if(i<4)tick(t,i===3?1245:830);else{kick(t);tick(t,1046.5);}
-  }
+  BEAT=0.5;state='calib';calT0=ac.currentTime+0.6;calTaps=[];calMsg='';calEnd=0;calFlash=-9;
+  for(let i=0;i<CAL_BEATS;i++){const t=calT0+i*BEAT;if(i<4)tone(t,i===3?1245:830,0.06,'square',0.22);else{kick(t);tone(t,1046.5,0.06,'square',0.22);}}
 }
 function calibTap(now){
   if(calEnd){state='title';return;}
@@ -593,546 +1287,97 @@ function updateCalib(now){
       const s=calTaps.slice().sort((a,b)=>a-b),med=s[s.length>>1];
       calib=Math.max(-300,Math.min(300,Math.round(med*1000/5)*5));
       localStorage.setItem('sb_calib',calib);
-      calMsg='判定調整を '+(calib>0?'+':'')+calib+'ms にしたよ!';
-      sectionSnd(now);
+      calMsg='判定調整を '+(calib>0?'+':'')+calib+'ms にしたよ!';sectionSnd(now);
     }else{calMsg='タップが少なかったよ。もう一回!';buzzSnd(now);}
   }
   if(calEnd&&now>calEnd+2.5)state='title';
 }
-function drawCalib(tSec){
-  const ph=(((tSec-calT0)/BEAT)%1+1)%1,on=tSec>=calT0&&tSec<calT0+CAL_BEATS*BEAT;
+function drawCalib(now){
+  const ph=(((now-calT0)/BEAT)%1+1)%1,on=now>=calT0&&now<calT0+CAL_BEATS*BEAT;
   const bob=on?Math.max(0,1-ph*3.5):0;
-  drawBG(tSec,0,'title');
+  drawBG(now,0,'title');
   card(50,120,W-100,200,24,PAL.cream);
   outlText('自動ずれ調整',W/2,172,46,PAL.red,10);
   g.font='bold 24px '+FONT;g.fillStyle=INK;g.textAlign='center';g.textBaseline='middle';
-  g.fillText('カウント4つのあと',W/2,236);
-  g.fillText('音に合わせて画面をタップしてね',W/2,276);
-  const beat=Math.floor((tSec-calT0)/BEAT);
-  const r=110+bob*26,hit=tSec-calFlash<0.15;
+  g.fillText('カウント4つのあと',W/2,236);g.fillText('音に合わせて画面をタップしてね',W/2,276);
+  const beat=Math.floor((now-calT0)/BEAT),r=110+bob*26,hit=now-calFlash<0.15;
   g.fillStyle=INK;g.beginPath();g.arc(W/2+5,546,r,0,6.283);g.fill();
-  g.fillStyle=hit?PAL.mustard:(beat>=0&&beat<4?PAL.gray:PAL.teal);
-  g.beginPath();g.arc(W/2,540,r,0,6.283);g.fill();
+  g.fillStyle=hit?PAL.mustard:(beat>=0&&beat<4?PAL.gray:PAL.teal);g.beginPath();g.arc(W/2,540,r,0,6.283);g.fill();
   g.strokeStyle=INK;g.lineWidth=6;g.stroke();
   const label=calEnd?'おわり':(beat<0?'じゅんび':(beat<4?String(beat+1):'タップ!'));
   outlText(label,W/2,544,beat>=0&&beat<4&&!calEnd?84:48,PAL.cream,10);
   card(W/2-130,700,260,52,26,PAL.cream,3);
-  g.font='bold 26px '+FONT;g.fillStyle=INK;g.textAlign='center';g.textBaseline='middle';
-  g.fillText('タップ '+calTaps.length+' / '+(CAL_BEATS-4),W/2,727);
+  g.font='bold 26px '+FONT;g.fillStyle=INK;g.fillText('タップ '+calTaps.length+' / '+(CAL_BEATS-4),W/2,727);
   if(calMsg)outlText(calMsg,W/2,800,28,PAL.red,7);
 }
 
-function release(){
-  pointerHeld=false;
-  if(state==='playing'&&heldNote)finishHold(ac.currentTime,true);
-  stopVoice();
-}
-addEventListener('pointerup',release);
-addEventListener('pointercancel',release);
-
-// ================= 描画 =================
-// 色(絵の配色に合わせたレトロポップ)
-const PAL={ink:INK,cream:'#fff4dc',red:'#e8553d',teal:'#2fb5a8',mustard:'#e8b13a',pink:'#f08bb0',sky:'#5aa9e6',gray:'#8d8fa3'};
-// キャラの立ち位置(x と 足元の y)
-const PITCH={x:112,foot:772},BATTER={x:420,foot:780};
-const HAND={x:168,y:660},CONTACT={x:322,y:672};       // ボールを放す所 / 打つ所
-const LEFT={x:130,foot:792},RIGHT={x:405,foot:792};   // 左=お手本役、右=プレイヤー
-const BEAR={x:270,foot:830};
-const RPAD={x:150,foot:806},USU={x:262,foot:852};
-const lerp=(a,b,u)=>a+(b-a)*u;
-
-function rr(x,y,w,h,r){g.beginPath();g.moveTo(x+r,y);g.arcTo(x+w,y,x+w,y+h,r);g.arcTo(x+w,y+h,x,y+h,r);g.arcTo(x,y+h,x,y,r);g.arcTo(x,y,x+w,y,r);g.closePath();}
-function star(x,y,r,rot,col){
-  g.save();g.translate(x,y);g.rotate(rot);g.fillStyle=col;g.beginPath();
-  for(let i=0;i<10;i++){const a=-Math.PI/2+i*Math.PI/5,rr2=i%2?r*0.45:r;g.lineTo(Math.cos(a)*rr2,Math.sin(a)*rr2);}
-  g.closePath();g.fill();g.restore();
-}
-// ふちどり文字。紺の文字はクリーム色で、それ以外は紺でふちどる
-function outlText(txt,x,y,size,col,ow){
-  g.font='bold '+size+'px '+FONT;g.textAlign='center';g.textBaseline='middle';
-  g.lineJoin='round';g.lineWidth=ow||size/6;g.strokeStyle=col===INK?PAL.cream:INK;
-  g.strokeText(txt,x,y);g.fillStyle=col;g.fillText(txt,x,y);
-}
-// 紺の影を少しずらして敷いた、レトロなカード
-function card(x,y,w,h,r,fill,lw){
-  g.fillStyle=INK;rr(x+4,y+5,w,h,r);g.fill();
-  g.fillStyle=fill;rr(x,y,w,h,r);g.fill();
-  g.strokeStyle=INK;g.lineWidth=lw||4;g.stroke();
-}
-
-// ---------- 絵の素材(art フォルダ。Gemini で生成し tools/slice_row.py で切り分けたもの) ----------
-const BG_OF={title:'bg_title',batter:'bg_batter',bomb:'bg_batter',clap:'bg_clap',chorus:'bg_chorus',star:'bg_star',
-  frog:'bg_frog',count:'bg_count',rocket:'bg_rocket',mochi:'bg_mochi'};
-const ART_NAMES=[...new Set(Object.values(BG_OF))].concat([
-  'pt_idle','pt_windup','pt_throw','ball','bomb','bt_ready','bt_swing','bt_happy','bt_sad',
-  'fl_idle','fl_clap','pg_idle','pg_clap','pg_happy','pg_sad',
-  'bd_idle','bd_sing','pb_idle','pb_sing','pb_happy','pb_sad',
-  'br_idle','br_happy','br_sad',
-  'fs_idle','fs_jump','fp_idle','fp_jump','fp_happy','fp_sad',
-  'tn_idle','tn_call','fx_ready','fx_hit','fx_happy','fx_sad',
-  'ml_idle','ml_press','ml_happy','ml_sad',
-  'rk_idle','rk_knead','rp_up','rp_down','rp_happy','rp_sad',
-  'rocket','pad','usu','mochi','star','lilypad']);
-const ART={};
-for(const n of ART_NAMES){const im=new Image();im.src='art/'+n+(n.startsWith('bg_')?'.jpg':'.png');ART[n]=im;}
-const ANCH=Object.assign({},window.ART_ANCHOR,{rp_down:0.58}); // rp_down はきねの先が足元に来るので手で直す
-const artOK=n=>ART[n]&&ART[n].complete&&ART[n].naturalWidth>0;
-// 絵 n を幅 w で描く。(x,y) に絵の中の (ax,ay) の割合の点を合わせる(0.5,0.5=中心、0.5,1=足元)
-function spr(n,x,y,w,ax,ay){
-  if(!artOK(n))return;
-  const im=ART[n],h=w*im.naturalHeight/im.naturalWidth;
-  ax=ax==null?0.5:ax;ay=ay==null?0.5:ay;
-  g.drawImage(im,x-w*ax,y-h*ay,w,h);
-}
-function shadow(x,y,rx){g.fillStyle='rgba(43,45,66,.25)';g.beginPath();g.ellipse(x,y,rx,rx*0.22,0,0,7);g.fill();}
-
-// キャラごとの大きさ(基準のポーズの高さ px)。同じキャラのポーズは同じ縮尺で切り出してあるので、縮尺を共有する
-const CHAR={pt:{ref:'pt_idle',h:170},bt:{ref:'bt_ready',h:200},fl:{ref:'fl_idle',h:250},pg:{ref:'pg_idle',h:178},
-  bd:{ref:'bd_idle',h:128},pb:{ref:'pb_idle',h:134},br:{ref:'br_idle',h:280},fs:{ref:'fs_idle',h:165},fp:{ref:'fp_idle',h:128},
-  tn:{ref:'tn_idle',h:190},fx:{ref:'fx_ready',h:230},ml:{ref:'ml_idle',h:190},rk:{ref:'rk_idle',h:160},rp:{ref:'rp_up',h:225}};
-// ポーズ n のキャラを、足元 (x,footY) に立たせて描く。拍に合わせて足元を支点につぶれて弾む
-function pose(n,x,footY,bob,opt){
-  opt=opt||{};
-  const c=CHAR[n.split('_')[0]];
-  if(!c||!artOK(n)||!artOK(c.ref))return;
-  const k=c.h/ART[c.ref].naturalHeight*(opt.k||1),im=ART[n],w=im.naturalWidth*k,h=im.naturalHeight*k;
-  const ax=ANCH[n]!=null?ANCH[n]:0.5,lift=opt.lift||0;
-  if(!opt.noShadow)shadow(x,footY-2,Math.min(ART[c.ref].naturalWidth*k*0.4,c.h*0.3)*(lift?Math.max(0.55,1-lift/160):1));
-  g.save();g.translate(x,footY-lift);
-  g.scale(1+bob*0.05,1-bob*0.06);
-  g.drawImage(im,-w*ax,-h+3*k,w,h); // 3*k: 切り出しのときの余白のぶん
-  g.restore();
-}
-// 判定の結果(よろこび/しょんぼり)の顔。なければ base のポーズ
-function moodPose(p,now,base){
-  const k=now<mood.until?mood.kind:null;
-  return (k==='happy'||k==='sad')&&artOK(p+'_'+k)?p+'_'+k:p+'_'+base;
-}
-
-// 電線(小鳥がとまる)。x での高さ
-const WIRE_Y0=622,WIRE_SAG=70;
-function wireY(x){const t=(x+10)/(W+20);return WIRE_Y0+WIRE_SAG*t*(1-t)*4/2;}
-function drawWire(){
-  g.strokeStyle=INK;g.lineWidth=4;
-  for(const dy of [0,52]){
-    g.beginPath();g.moveTo(-10,WIRE_Y0+dy);g.quadraticCurveTo(W/2,WIRE_Y0+dy+WIRE_SAG,W+10,WIRE_Y0+dy);g.stroke();
-  }
-}
-
-function drawBG(tSec,beatPulse,scene){
-  const n=BG_OF[scene]||'bg_title';
-  if(artOK(n))g.drawImage(ART[n],0,0,W,H);
-  else{g.fillStyle=PAL.cream;g.fillRect(0,0,W,H);}
-  if(beatPulse>0){g.fillStyle='rgba(255,244,220,'+(beatPulse*0.07)+')';g.fillRect(0,0,W,H);} // 拍でほんのり明るく
-  if(scene==='chorus')drawWire();
-  if(scene==='frog'){spr('lilypad',LEFT.x,LEFT.foot+6,250,0.5,0.62);spr('lilypad',RIGHT.x,RIGHT.foot+6,200,0.5,0.62);}
-}
-function singNotes(x,y,now){
-  for(let i=0;i<2;i++){
-    const ph=((now*1.4+i*0.5)%1);
-    g.globalAlpha=1-ph;
-    outlText('♪',x+(i?18:-6),y-ph*46,26+i*4,i?PAL.pink:PAL.teal,5);
-  }
-  g.globalAlpha=1;
-}
-function bubble(x,y,txt,col){
-  g.font='bold 26px '+FONT;
-  const w=g.measureText(txt).width+40;
-  g.fillStyle=INK;rr(x-w/2+3,y-26+4,w,52,18);g.fill();
-  g.fillStyle=PAL.cream;g.strokeStyle=INK;g.lineWidth=4;
-  rr(x-w/2,y-26,w,52,18);g.fill();g.stroke();
-  g.beginPath();g.moveTo(x-22,y+24);g.lineTo(x-30,y+44);g.lineTo(x-4,y+24);g.closePath();g.fill();
-  g.beginPath();g.moveTo(x-22,y+25);g.lineTo(x-30,y+44);g.lineTo(x-4,y+25);g.stroke();
-  g.fillRect(x-24,y+19,22,7);
-  g.fillStyle=col||INK;g.textAlign='center';g.textBaseline='middle';g.fillText(txt,x,y+2);
-}
-function phraseBubble(now,x,y){
-  if(state!=='playing')return;
-  const beat=(now-songStart)/BEAT;
-  let txt=null,col;
-  if(beat>=6&&beat<8){txt='いくよ〜!';col=PAL.red;}
-  else if(beat>=8&&beat<LAST_BEAT){
-    const pos=(beat-8)%8;
-    if(pos<4){txt='きいて♪';col=INK;}else{txt='まねして!';col=PAL.red;}
-  }
-  if(txt)bubble(x,y,txt,col);
-}
-function cueNear(kind,now,from,to){ // now - c.time が [from,to) の合図
-  for(const c of cues){if(c.kind===kind){const d=now-c.time;if(d>=from&&d<to)return c;}}
-  return null;
-}
-
-// ---------- キャラクター ----------
-function drawPitcher(now,bob,anim){
-  let p='pt_idle';
-  if(anim)for(const c of cues){
-    if(c.kind!=='throw'&&c.kind!=='bombthrow')continue;
-    const d=now-c.time;
-    if(d>-0.32&&d<0){p='pt_windup';break;}
-    if(d>=0&&d<0.24){p='pt_throw';break;}
-  }
-  pose(p,PITCH.x,PITCH.foot,bob);
-}
-function drawBatter(now,bob){
-  const dt=now-swingT;
-  pose(dt>=0&&dt<0.25?'bt_swing':moodPose('bt',now,'ready'),BATTER.x,BATTER.foot,bob);
-}
-function drawLeader(now,bob,anim){
-  const clap=anim&&cueNear('clap',now,-0.06,0.16);
-  pose(clap?'fl_clap':'fl_idle',LEFT.x,LEFT.foot,bob);
-  const c=anim&&cueNear('clap',now,0,0.3);
-  if(c){
-    const d=now-c.time;
-    g.strokeStyle='rgba(232,177,58,'+(1-d/0.3)+')';g.lineWidth=5;
-    g.beginPath();g.arc(LEFT.x+8,LEFT.foot-232,16+d*150,0,7);g.stroke();
-  }
-  if(anim&&game!=='remix')phraseBubble(now,LEFT.x+80,LEFT.foot-336);
-}
-function drawBirds(now,bob,anim){
-  let singing=false;
-  if(anim)for(const c of cues){
-    if(c.kind!=='sing')continue;
-    if(now>=c.time&&now<c.time+c.len*BEAT){singing=true;break;}
-  }
-  for(const [x,k] of [[74,0.88],[192,1]]){
-    pose(singing?'bd_sing':'bd_idle',x,wireY(x)+6,bob*0.8,{k,noShadow:true});
-    if(singing)singNotes(x+44,wireY(x)-100*k,now);
-  }
-  if(anim)phraseBubble(now,190,wireY(190)-160);
-}
-function drawFrogSensei(now,bob,anim){
-  // GO中は毎拍ホップ(お手本)
-  let hop=0,goNow=false;
-  if(anim){
-    goNow=notes.some(n=>n.kind==='frog'&&now>=n.time-BEAT&&now<=n.time+BEAT*0.5);
-    if(goNow){const ph=(((now-songStart)/BEAT)%1+1)%1;hop=Math.sin(Math.PI*ph)*40;}
-  }
-  pose(hop>8?'fs_jump':'fs_idle',LEFT.x,LEFT.foot,bob*0.8,{lift:hop});
-  if(anim&&state==='playing'&&(now-songStart)/BEAT>=7)
-    bubble(LEFT.x+70,LEFT.foot-330,goNow?'ぴょんぴょん!':'やすんで〜',goNow?PAL.red:INK);
-}
-function drawCounter(now,bob,anim){
-  const c=anim&&cueNear('count',now,0,0.45);
-  pose(c&&now-c.time<0.3?'tn_call':'tn_idle',LEFT.x,LEFT.foot,bob);
-  if(c)bubble(LEFT.x+70,LEFT.foot-322,c.label,INK);
-}
-function drawRocketPad(now,bob,anim){
-  // ケーブル(発射台とスイッチをつなぐ)
-  g.strokeStyle=INK;g.lineWidth=4;
-  g.beginPath();g.moveTo(RPAD.x+70,RPAD.foot-8);g.quadraticCurveTo((RPAD.x+RIGHT.x)/2,RPAD.foot+30,RIGHT.x-70,RIGHT.foot-14);g.stroke();
-  spr('pad',RPAD.x,RPAD.foot,190,0.5,1);
-  // 直近のロケットノーツで状態決定
-  let ry=0,shake=0,flame=0,smoke=-1;
-  if(anim)for(const n of notes){
-    if(n.kind!=='rocket')continue;
-    if(n.state==='held'){shake=1;flame=0.5;}
-    if(n.state==='done'){
-      const dt=now-n.finAt;
-      if(dt>=0&&dt<1.4){
-        if(n.result!=='miss'){ry=dt*dt*900;flame=1;}
-        else smoke=dt;
+// ================= 入力 =================
+function toCanvas(e){const rc=cv.getBoundingClientRect();return {x:(e.clientX-rc.left)/rc.width*W,y:(e.clientY-rc.top)/rc.height*H};}
+cv.addEventListener('pointerdown',e=>{
+  e.preventDefault();
+  const {x,y}=toCanvas(e);
+  initAudio();if(ac.state==='suspended')ac.resume();
+  const now=ac.currentTime;
+  switch(state){
+    case 'title':
+      if(inRect(x,y,TBTN.start)){menuSnd(now,1100);state='map';stateT=now;newUnlock=null;}
+      else if(inRect(x,y,TBTN.minus)){calib=Math.max(-300,calib-10);localStorage.setItem('sb_calib',calib);menuSnd(now,700);}
+      else if(inRect(x,y,TBTN.plus)){calib=Math.min(300,calib+10);localStorage.setItem('sb_calib',calib);menuSnd(now,900);}
+      else if(inRect(x,y,TBTN.auto)){menuSnd(now,1100);startCalib();}
+      return;
+    case 'map':
+      if(inRect(x,y,BACK_BTN)){menuSnd(now,700);state='title';return;}
+      for(const b of MAP_BTN)if(inRect(x,y,b)){
+        if(!isUnlocked(b.id)){buzzSnd(now);return;}
+        menuSnd(now,1100);cur=b.id;state='intro';stateT=now;return;
       }
+      return;
+    case 'intro':{
+      const def=curDef();
+      if(inRect(x,y,INTRO_BTN.back)){menuSnd(now,700);state='map';stateT=now;newUnlock=null;return;}
+      if(def.practice&&inRect(x,y,INTRO_BTN.practice)){menuSnd(now,1100);startPractice(cur);return;}
+      if(inRect(x,y,INTRO_BTN.play)){menuSnd(now,1100);startPlay(cur);return;}
+      return;
     }
+    case 'practice':
+      if(inRect(x,y,SKIP_BTN)){menuSnd(now,1100);startPlay(cur);return;}
+      press(now);return;
+    case 'play':press(now);return;
+    case 'result':
+      if(now-stateT<1.5)return;
+      if(inRect(x,y,RES_BTN.again)){menuSnd(now,1100);state='intro';stateT=now;return;}
+      if(inRect(x,y,RES_BTN.next)){menuSnd(now,1100);state='map';stateT=now;return;}
+      return;
+    case 'calib':calibTap(now);return;
   }
-  const rx=RPAD.x-14+(shake?Math.sin(now*60)*2.5:0),rBase=RPAD.foot-30-ry;
-  if(flame>0){
-    const fl=26+Math.sin(now*50)*7+flame*34,fy=rBase-8;
-    g.fillStyle=PAL.red;g.strokeStyle=INK;g.lineWidth=3;
-    g.beginPath();g.moveTo(rx-20,fy);g.quadraticCurveTo(rx-10,fy+fl*0.6,rx,fy+fl);g.quadraticCurveTo(rx+10,fy+fl*0.6,rx+20,fy);g.closePath();g.fill();g.stroke();
-    g.fillStyle=PAL.mustard;
-    g.beginPath();g.moveTo(rx-10,fy);g.quadraticCurveTo(rx-5,fy+fl*0.4,rx,fy+fl*0.62);g.quadraticCurveTo(rx+5,fy+fl*0.4,rx+10,fy);g.closePath();g.fill();
-  }
-  if(smoke>=0){
-    g.fillStyle='rgba(200,196,190,'+(1-smoke/1.4)+')';
-    for(let i=0;i<3;i++){g.beginPath();g.arc(RPAD.x-34+i*24,RPAD.foot-40-smoke*50-i*10,16+smoke*12,0,7);g.fill();}
-  }
-  spr('rocket',rx,rBase,104,0.5,1); // 機体
-  // カウントダウン表示
-  const c=anim&&cueNear('rtick',now,0,0.4);
-  if(c)outlText(c.label,270,300,104,PAL.red,16);
+},{passive:false});
+function onRelease(){
+  if(!ac)return;
+  if(state==='play'||state==='practice')release(ac.currentTime);
+  else{pointerHeld=false;stopVoice();}
 }
-function drawKneader(now,bob,anim){ // こね役のおじいさんうさぎ
-  pose(anim&&cueNear('knead',now,-0.1,0.25)?'rk_knead':'rk_idle',USU.x-150,USU.foot-44,bob);
-}
-function drawUsu(now,anim){ // うす と もち(うさぎより手前)
-  let squish=0;
-  if(anim)for(const n of notes){
-    if(n.kind!=='mochi'||n.state!=='done'||n.result==='miss')continue;
-    const dt=now-n.finAt;
-    if(dt>=0&&dt<0.2){squish=1-dt/0.2;break;}
-  }
-  shadow(USU.x,USU.foot-2,66);
-  spr('usu',USU.x,USU.foot,122,0.5,1);
-  g.save();g.translate(USU.x,USU.foot-124);g.scale(1+squish*0.3,1-squish*0.45);
-  spr('mochi',0,0,98,0.5,0.8);
-  g.restore();
-}
+addEventListener('pointerup',onRelease);
+addEventListener('pointercancel',onRelease);
 
-// プレイヤー(モード別)
-function drawPlayer(now,bob,mode){
-  const dt=now-swingT,held=pointerHeld&&state==='playing';
-  switch(mode){
-    case 'clap':
-      pose(dt>=0&&dt<0.18?'pg_clap':moodPose('pg',now,'idle'),RIGHT.x,RIGHT.foot,bob);break;
-    case 'sing':{
-      const x=RIGHT.x+14;
-      pose(held?'pb_sing':moodPose('pb',now,'idle'),x,wireY(x)+6,bob,{noShadow:true});
-      if(held)singNotes(x-50,wireY(x)-110,now);
-      break;
-    }
-    case 'basket':
-      pose(moodPose('br',now,'idle'),BEAR.x,BEAR.foot,bob);break;
-    case 'frog':{
-      const hy=dt>=0&&dt<0.3?70*Math.sin(Math.PI*dt/0.3):0;
-      pose(hy>8?'fp_jump':moodPose('fp',now,'idle'),RIGHT.x,RIGHT.foot,bob,{lift:hy});
-      break;
-    }
-    case 'taiko':
-      pose(dt>=0&&dt<0.16?'fx_hit':moodPose('fx',now,'ready'),RIGHT.x,RIGHT.foot+8,bob);break;
-    case 'plunger':
-      pose(held?'ml_press':moodPose('ml',now,'idle'),RIGHT.x+10,RIGHT.foot+8,bob);break;
-    case 'mallet':
-      pose(dt>=0&&dt<0.22?'rp_down':moodPose('rp',now,'up'),USU.x+90,USU.foot-108,bob);break;
-  }
-}
-
-// ---------- 飛翔体(ボール/ボム/ほし) ----------
-function drawBall(x,y,r,rot){
-  g.save();g.translate(x,y);g.rotate(rot||0);
-  spr('ball',0,0,r*2.3);
-  g.restore();
-}
-function drawBomb(x,y,r,now){
-  g.save();g.translate(x,y);g.rotate(Math.sin(now*12)*0.12);
-  spr('bomb',0,0,r*3,0.45,0.62);
-  g.restore();
-}
-function basketY(){return BEAR.foot-CHAR.br.h+52;}
-function drawNotes(now){
-  for(const n of notes){
-    if(n.kind==='batter'||n.kind==='bomb'){
-      if(n.state==='pending'){
-        const u=(now-(n.time-FLIGHT))/FLIGHT;
-        if(u>=0&&u<=1.02){
-          const x=lerp(HAND.x,CONTACT.x,u),y=lerp(HAND.y,CONTACT.y,u)-150*Math.sin(Math.PI*Math.min(u,1));
-          n.kind==='bomb'?drawBomb(x,y,15,now):drawBall(x,y,15,u*9);
-        }
-      }else if(n.exploded){
-        const dt=now-n.hitAt;
-        if(dt>=0&&dt<0.5){
-          g.globalAlpha=1-dt/0.5;
-          g.strokeStyle=PAL.red;g.lineWidth=10;
-          g.beginPath();g.arc(CONTACT.x,CONTACT.y-14,20+dt*190,0,7);g.stroke();
-          for(let i=0;i<6;i++)star(CONTACT.x+Math.cos(i*1.05)*dt*160,CONTACT.y-14+Math.sin(i*1.05)*dt*160,12,dt*8,i%2?PAL.mustard:PAL.gray);
-          g.globalAlpha=1;
-        }
-      }else if(n.result==='miss'||n.kind==='bomb'){ // 見逃しボール or よけたボム
-        const dt=now-n.hitAt;
-        if(dt>=0&&dt<0.6){
-          const x=CONTACT.x+380*dt,y=CONTACT.y+40*dt+260*dt*dt;
-          n.kind==='bomb'?drawBomb(x,y,15,now):drawBall(x,y,15,dt*6);
-        }
-      }else{
-        const dt=now-n.hitAt;
-        if(dt>=0&&dt<0.8){
-          const sp=n.result==='perfect'?1.25:1;
-          const x=CONTACT.x-620*dt*sp,y=CONTACT.y-560*dt*sp+320*dt*dt;
-          drawBall(x,y,15,-dt*14);
-          g.strokeStyle='rgba(255,244,220,.8)';g.lineWidth=4;
-          g.beginPath();g.moveTo(x+30,y+20);g.lineTo(x+70,y+44);g.stroke();
-        }
-      }
-    }else if(n.kind==='star'){
-      const B={x:BEAR.x,y:basketY()};
-      if(n.state==='pending'){
-        const u=(now-(n.time-FLIGHT))/FLIGHT;
-        if(u>=0&&u<=1.02){
-          const x=B.x+Math.sin(u*9+n.beat)*16,y=lerp(-50,B.y,u);
-          g.save();g.translate(x,y);g.rotate(Math.sin(now*5+n.beat)*0.35);spr('star',0,0,58);g.restore();
-        }
-      }else if(n.result==='miss'){
-        const dt=now-n.hitAt;
-        if(dt>=0&&dt<0.5){
-          g.globalAlpha=1-dt/0.5;
-          g.save();g.translate(B.x+90,B.y+dt*460);g.rotate(dt*4);spr('star',0,0,50);g.restore();
-          g.globalAlpha=1;
-        }
-      }
-    }
-  }
-}
-
-// ---------- シーン ----------
-function drawScene(sc,now,bob,anim){
-  switch(sc){
-    case 'batter': case 'bomb':
-      drawPitcher(now,bob,anim);drawBatter(now,bob);drawNotes(now);break;
-    case 'clap':
-      drawLeader(now,bob,anim);drawPlayer(now,bob,'clap');break;
-    case 'chorus':
-      drawBirds(now,bob,anim);drawPlayer(now,bob,'sing');break;
-    case 'star':
-      drawNotes(now);drawPlayer(now,bob,'basket');break;
-    case 'frog':
-      drawFrogSensei(now,bob,anim);drawPlayer(now,bob,'frog');break;
-    case 'count':
-      drawCounter(now,bob,anim);drawPlayer(now,bob,'taiko');break;
-    case 'rocket':
-      drawRocketPad(now,bob,anim);drawPlayer(now,bob,'plunger');break;
-    case 'mochi':
-      drawKneader(now,bob,anim);drawUsu(now,anim);drawPlayer(now,bob,'mallet');break;
-  }
-}
-
-// ---------- エフェクト/HUD ----------
-function drawFx(now){
-  parts=parts.filter(p=>now-p.t<p.life);
-  for(const p of parts){
-    const dt=now-p.t,a=1-dt/p.life;
-    g.globalAlpha=a;
-    g.save();g.translate(p.x+p.vx*dt,p.y+p.vy*dt+300*dt*dt);g.rotate(dt*6);spr('star',0,0,26);g.restore();
-  }
-  g.globalAlpha=1;
-  popups=popups.filter(p=>now-p.t<0.7);
-  const fp=fxPoint();
-  for(const p of popups){
-    const dt=now-p.t;
-    g.globalAlpha=1-dt/0.7;
-    outlText(p.txt,Math.min(W-130,Math.max(130,fp.x)),452-64*dt,42,p.col,9);
-  }
-  g.globalAlpha=1;
-  // 「ハイ!」の掛け声表示(全ゲーム共通)
-  if(state==='playing'){
-    const c=cueNear('hai',now,0,0.45);
-    if(c){g.globalAlpha=Math.min(1,(0.45-(now-c.time))*4);outlText('ハイ!',W/2,368,52,PAL.red,10);g.globalAlpha=1;}
-  }
-  // リミックスの区間タイトル
-  if(game==='remix'){
-    const c=cueNear('section',now,0,1.1);
-    if(c){
-      g.globalAlpha=Math.min(1,(1.1-(now-c.time))*2);
-      card(W/2-170,284,340,72,20,PAL.mustard);
-      outlText(c.label,W/2,321,40,PAL.cream,8);
-      g.globalAlpha=1;
-    }
-  }
-}
-
-function drawHUD(now){
-  const u=Math.min(1,Math.max(0,(now-songStart)/(songEnd-songStart)));
-  g.fillStyle=INK;rr(20,16,W-40,16,8);g.fill();
-  if(u>0){g.fillStyle=PAL.mustard;rr(23,19,(W-46)*u+0.01,10,5);g.fill();}
-  if(combo>=2)outlText(combo+' コンボ!',W/2,72,40,PAL.red,9);
-  if(now-songStart<6&&now>songStart){
-    g.font='bold 22px '+FONT;
-    const t=GAMES[game].hint,w=g.measureText(t).width+44;
-    card(W/2-w/2,118,w,48,24,PAL.cream,3);
-    g.fillStyle=INK;g.textAlign='center';g.textBaseline='middle';g.fillText(t,W/2,143);
-  }
-}
-
-// ---------- 画面 ----------
-// タイトルのボタンに出す絵
-const GAME_ICON={batter:'bt_ready',clap:'pg_idle',chorus:'pb_idle',star:'br_idle',frog:'fp_idle',count:'fx_ready',
-  rocket:'ml_idle',mochi:'rp_up',bomb:'bomb',remix:'star'};
-const BTN_COL=[PAL.sky,PAL.pink,PAL.teal,PAL.mustard,PAL.teal,PAL.red,PAL.mustard,PAL.pink,PAL.gray,PAL.red];
-function drawLogo(tSec,bob){
-  const txt='リズムスターズ',cols=[PAL.red,PAL.mustard,PAL.teal,PAL.pink];
-  g.font='bold 64px '+FONT;g.textBaseline='middle';g.textAlign='center';g.lineJoin='round';
-  const ws=[...txt].map(ch=>g.measureText(ch).width),tw=ws.reduce((a,b)=>a+b,0);
-  let x=W/2-tw/2;
-  [...txt].forEach((ch,i)=>{
-    const cx=x+ws[i]/2,cy=150+Math.sin(tSec*4-i*0.7)*6-(i%2?0:bob*6);
-    g.save();g.translate(cx,cy);g.rotate((i%2?1:-1)*0.06);
-    g.fillStyle=INK;g.fillText(ch,4,6);
-    g.lineWidth=13;g.strokeStyle=INK;g.strokeText(ch,0,0);
-    g.fillStyle=cols[i%4];g.fillText(ch,0,0);
-    g.restore();
-    x+=ws[i];
-  });
-  // 下のリボン
-  const rw=300,ry=206;
-  g.fillStyle=INK;
-  g.beginPath();g.moveTo(W/2-rw/2-26,ry+4);g.lineTo(W/2-rw/2+6,ry+4);g.lineTo(W/2-rw/2+6,ry+44);g.lineTo(W/2-rw/2-26,ry+44);g.lineTo(W/2-rw/2-12,ry+24);g.closePath();g.fill();
-  g.beginPath();g.moveTo(W/2+rw/2+26,ry+4);g.lineTo(W/2+rw/2-6,ry+4);g.lineTo(W/2+rw/2-6,ry+44);g.lineTo(W/2+rw/2+26,ry+44);g.lineTo(W/2+rw/2+12,ry+24);g.closePath();g.fill();
-  card(W/2-rw/2,ry-6,rw,44,10,PAL.teal,4);
-  g.font='bold 22px '+FONT;g.fillStyle=PAL.cream;g.fillText('リズム天国風ミニゲーム集',W/2,ry+17);
-}
-function drawTitle(tSec,bob){
-  drawBG(tSec,0,'title');
-  drawLogo(tSec,bob);
-  outlText('あそぶゲームをえらんでね',W/2,284,24,INK,6);
-  BTN.games.forEach((b,i)=>{
-    const meta=GAMES[b.id];
-    card(b.x,b.y,b.w,b.h,20,b.id==='remix'?PAL.mustard:PAL.cream);
-    // 左の丸にキャラの絵
-    const cx=b.x+46,cy=b.y+b.h/2;
-    g.fillStyle=BTN_COL[i];g.beginPath();g.arc(cx,cy,32,0,7);g.fill();
-    g.strokeStyle=INK;g.lineWidth=3;g.stroke();
-    const icon=GAME_ICON[b.id];
-    if(icon&&artOK(icon)){
-      const im=ART[icon],k=Math.min(58/im.naturalWidth,62/im.naturalHeight);
-      const s=1+(i%2?0:bob*0.06);
-      spr(icon,cx,cy+2,im.naturalWidth*k*s);
-    }else{g.font='bold 30px '+FONT;g.textAlign='center';g.textBaseline='middle';g.fillText(meta.emoji,cx,cy);}
-    g.font='bold 19px '+FONT;g.textAlign='left';g.textBaseline='middle';g.fillStyle=INK;
-    g.fillText(meta.title,b.x+86,cy+1);
-  });
-  // 判定調整
-  card(28,820,W-56,112,22,PAL.cream,4);
-  g.font='bold 19px '+FONT;g.fillStyle=INK;g.textAlign='center';g.textBaseline='middle';
-  g.fillText('判定調整(音とズレを感じたら)',W/2,846);
-  for(const [r,txt] of [[BTN.minus,'−10'],[BTN.plus,'+10']]){
-    card(r.x,r.y,r.w,r.h,14,PAL.teal,3);
-    g.font='bold 22px '+FONT;g.fillStyle=PAL.cream;g.fillText(txt,r.x+r.w/2,r.y+r.h/2+1);
-  }
-  g.font='bold 26px '+FONT;g.fillStyle=INK;
-  g.fillText((calib>0?'+':'')+calib+'ms',(BTN.minus.x+BTN.minus.w+BTN.plus.x)/2,BTN.minus.y+BTN.minus.h/2+1);
-  const a=BTN.auto;
-  card(a.x,a.y,a.w,a.h,14,PAL.red,3);
-  g.font='bold 20px '+FONT;g.fillStyle=PAL.cream;
-  g.fillText('タップで自動調整',a.x+a.w/2,a.y+a.h/2+1);
-}
-
-function drawResult(tSec,bob){
-  const sc=game==='remix'?'batter':game;
-  drawBG(tSec,bob,sc);
-  mood={kind:rating>0?'happy':'sad',until:1e18};
-  drawScene(sc,1e17,bob,false);
-  const label=['やりなおし…','平凡','ハイレベル!'][rating];
-  const col=[PAL.gray,PAL.teal,PAL.mustard][rating];
-  if(rating===2)for(let i=0;i<5;i++){g.save();g.translate(90+i*90,120+Math.sin(tSec*3+i)*14);g.rotate(Math.sin(tSec*2+i)*0.3);spr('star',0,0,46);g.restore();}
-  outlText(label,W/2,196,rating===2?76:66,col,14);
-  card(80,256,W-160,236,24,PAL.cream);
-  g.font='bold 28px '+FONT;g.textBaseline='middle';
-  const row=(y,name,val,c)=>{
-    g.textAlign='left';g.fillStyle=INK;g.fillText(name,112,y);
-    g.textAlign='right';g.fillStyle=c;g.fillText(val,W-112,y);
-  };
-  row(300,'パーフェクト',cnt.p,'#d99a12');
-  row(350,'ナイス',cnt.o,PAL.teal);
-  row(400,'ミス',cnt.m,PAL.gray);
-  row(450,'最大コンボ',maxCombo,PAL.red);
-  outlText('画面タップでタイトルへ',W/2,532,26,INK,6);
-}
-
+// ================= ループ =================
 function loop(){
   requestAnimationFrame(loop);
-  const tSec=ac?ac.currentTime:performance.now()/1000;
-  let bob=0;
-  if(state==='playing'){
-    schedule();update();
-    const ph=(((tSec-songStart)/BEAT)%1+1)%1;
-    bob=Math.max(0,1-ph*3.5);
-  }else bob=Math.max(0,1-((tSec%BEAT)/BEAT)*3.5)*0.6;
-  if(state==='calib'){updateCalib(tSec);drawCalib(tSec);return;}
-  if(state==='title'){drawTitle(tSec,bob);return;}
-  if(state==='result'){drawResult(tSec,bob);return;}
-  const sc=sceneOf(tSec);
-  drawBG(tSec,bob,sc);
-  drawScene(sc,tSec,bob,true);
-  drawFx(tSec);
-  drawHUD(tSec);
+  const now=ac?ac.currentTime:performance.now()/1000;
+  switch(state){
+    case 'title':drawTitle(now);break;
+    case 'map':drawMap(now);break;
+    case 'intro':drawIntro(now);break;
+    case 'practice':
+      runSched(now);if(AUTO)autoTick(now);judgeTick(now);practiceTick(now);
+      if(state==='practice')drawPlay(now);else drawPlay(now);
+      break;
+    case 'play':
+      runSched(now);if(AUTO)autoTick(now);judgeTick(now);
+      if(now>endAt){if(heldT)release(now);endPlay(now);drawResult(now);break;}
+      drawPlay(now);break;
+    case 'result':drawResult(now);break;
+    case 'calib':updateCalib(now);drawCalib(now);break;
+  }
 }
 loop();
 </script>

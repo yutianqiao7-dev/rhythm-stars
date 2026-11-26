@@ -56,17 +56,17 @@
 | `voice_hai` | 「はいっ」 |
 | `voice_1` 〜 `voice_7` | 数える声「いち」〜「なな」(数えるゲームと、ロケットの 3・2・1) |
 | `voice_rest` | 「ひとやすみ」 |
-| `voice_result2` / `voice_result1` / `voice_result0` | 結果発表の声(ハイレベル / 平凡 / やりなおし) |
+| `voice_result2` / `voice_result1` / `voice_result0` | 結果発表の声(バッチリ! / まずまず / もういっかい) |
 
 ### 曲・伴奏
 | 名前 | 内容 |
 |---|---|
-| `bgm` | 全部のゲームで流す曲。これがあると電子音の伴奏は鳴らない |
-| `bgm_ゲーム名` | そのゲームだけで流す曲(`bgm_batter` `bgm_clap` `bgm_chorus` `bgm_star` `bgm_frog` `bgm_count` `bgm_rocket` `bgm_mochi` `bgm_bomb` `bgm_remix`) |
+| `bgm_ゲーム名` | そのゲームで流す曲。これがあると電子音の伴奏は鳴らない(`bgm_batter` `bgm_clap` `bgm_chorus` `bgm_star` `bgm_frog` `bgm_count` `bgm_rocket` `bgm_mochi` `bgm_bomb` `bgm_remix`) |
 | `drum_kick` `drum_snare` `drum_hat` | 電子音の伴奏のドラムだけ替える |
 | `jingle_2` / `jingle_1` / `jingle_0` | 結果発表のジングル |
 
-**曲は BPM 120 で作ってください。** 1曲は 0拍目〜121拍目(約61秒)です。0〜7拍目は数え始め(カウント)です。
+**曲はゲームごとの BPM で作ってください。** batter 116 / clap 126 / chorus 96 / star 132 / frog 120 / count 112 / rocket 120 / mochi 104 / bomb 124 / remix 120。
+1曲は 0拍目〜124拍目です。0〜7拍目が前奏(2小節)、8拍目から4小節ずつ A A B A A B A、最後の1小節がしめです。
 
 ## settings.json
 
